@@ -1,0 +1,4 @@
+interface:
+  display_name: "Loop"
+  short_description: "Continue clips goals on a timed heartbeat"
+  default_prompt: "Use $loop to keep working through the clips goals in this task until they are verified complete."
