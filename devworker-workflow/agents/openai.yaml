@@ -1,4 +1,0 @@
-interface:
-  display_name: "Devworker Workflow"
-  short_description: "Choose and run the right internal worktree command"
-  default_prompt: "Use $devworker-workflow to start or manage a Worktop developer worktree."
