@@ -3,7 +3,7 @@ name: architecture-scanner
 description: Architecture scanner and documentation generator. Use when scanning the codebase architecture, updating architecture docs, or generating architecture documentation.
 metadata:
   author: Daniel Fosco
-  version: "2026.3.09"
+  version: "2026.8.30"
 ---
 
 # Architecture Scanner Skill
@@ -61,19 +61,11 @@ After `--full`, run `--enrich-all` for a first scan or `--enrich` for an increme
   - `index` (index from existing docs)
   - `verify` (coverage/linkback consistency check)
 
-### Step 0: Inventory package topology (required)
+### Step 0: Inventory repository topology (required)
 
-Before discovery, identify **every** `package.json` in the repo (root + workspace packages), excluding `node_modules`, and read each manifest:
+Before discovery, inspect tracked manifests and workspace configuration for the repository's actual ecosystems. Examples include `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, and language-specific workspace files. Use `git ls-files` or the repository's workspace tooling so generated dependency directories and external worktrees are not mistaken for packages.
 
-```bash
-find . -name package.json \
-  -not -path './node_modules/*' \
-  -not -path './packages/*/node_modules/*' \
-  -not -path './worktrees/*' \
-  | sort
-```
-
-Use this inventory to build your architecture mental model (package names, responsibilities, and internal package dependencies). This step is mandatory and prevents stale assumptions like "the repo only has two packages."
+Read every relevant root and workspace manifest to understand package names, responsibilities, entry points, and internal dependencies. Do not assume a `packages/*` layout or that one manifest represents the entire repository.
 
 ### Step 1: Discover files
 
@@ -83,7 +75,7 @@ Use this inventory to build your architecture mental model (package names, respo
 
 This scans the repo using discovery rules and creates or updates `files.json` in the skill folder. If `files.json` doesn't exist yet, it creates it with default priorities. If it already exists, it **adds new files** and **removes deleted files**, but **preserves user-set `importance` values** — those are never overwritten.
 
-Discovery includes the root `package.json` and every workspace package manifest at `packages/*/package.json`, so package-level architecture is always represented in the docs.
+Discovery includes common root and workspace manifests. Review and extend `DISCOVERY_RULES` when the repository uses another ecosystem or layout; a scanner cannot infer architectural importance from filenames alone.
 
 Run this first to ensure the file list is current.
 
@@ -137,7 +129,7 @@ The scanner creates only missing placeholder files. For each entry in `files` (f
 ```
 
 For example:
-- `src/storyboard/core/loader.js` → `.agents/architecture/src/storyboard/core/loader.js.md`
+- `src/application/core/loader.js` → `.agents/architecture/src/application/core/loader.js.md`
 - `vite.config.js` → `.agents/architecture/vite.config.js.md`
 
 #### For NEW files (status `"missing"`, or first full scan):
@@ -179,7 +171,7 @@ importance: {importance}
 
 > [← Architecture Index](../architecture.index.md)
 
-(Adjust the relative path based on nesting depth — e.g., `../../architecture.index.md` for files 2 levels deep like `src/storyboard/core/loader.js.md`)
+(Adjust the relative path based on nesting depth — e.g., `../../architecture.index.md` for files 2 levels deep like `src/application/core/loader.js.md`)
 
 ## Meaning
 
@@ -207,7 +199,7 @@ importance: {importance}
 - The **Meaning** section is the most important — it should be a clear, standalone conceptual summary (1-2 paragraphs), not a restatement of the filename or category
 - The remaining sections (Composition, Dependencies, Dependents, Notes) are all top-level headings — do NOT wrap them in a `<details>` element
 - **Include code samples** — when describing exports, function signatures, component props, data shapes, or usage patterns, include actual code snippets from the source file. This makes docs scannable and concrete.
-- **Cross-link file references** — every time a file path is mentioned anywhere in the documentation (Goal, Composition, Dependencies, Dependents, Notes, or the index), it MUST be a markdown hyperlink to that file's architecture doc. Use relative paths from the current doc to the target doc. For example, in a doc at `.agents/architecture/src/storyboard/context.jsx.md`, a reference to the loader would be written as [`src/storyboard/core/loader.js`](./core/loader.js.md). If the referenced file has no architecture doc (e.g., low-importance files), link to the source file on GitHub or leave it as plain text with a backtick code span.
+- **Cross-link file references** — every time a file path is mentioned anywhere in the documentation (Goal, Composition, Dependencies, Dependents, Notes, or the index), it MUST be a markdown hyperlink to that file's architecture doc. Use relative paths from the current doc to the target doc. For example, in a doc at `.agents/architecture/src/application/context.jsx.md`, a reference to the loader would be written as [`src/application/core/loader.js`](./core/loader.js.md). If the referenced file has no architecture doc (e.g., low-importance files), link to the source file on GitHub or leave it as plain text with a backtick code span.
 - The "Dependents" section should be derived by grepping for imports of this file
 - For `medium` importance files, keep it concise — shorter Meaning, fewer code samples
 - For `high` importance files, write a thorough Meaning (2 paragraphs), comprehensive Composition with multiple code samples, and complete dependency/dependent lists
@@ -231,7 +223,7 @@ The agent MUST write the repository overview and category concepts. Read the `ca
 
 ## Repository overview
 
-{2-4 paragraphs explaining what the repository is for, the packages and runtime surfaces it contains, the central user/system concepts, and the major flow between them. Base this on every package manifest and the source graph.}
+{2-4 paragraphs explaining what the repository is for, the packages or modules and runtime surfaces it contains, the central user/system concepts, and the major flow between them. Base this on every relevant manifest and the source graph.}
 
 ## {Category Name}
 
@@ -248,7 +240,7 @@ The agent MUST write the repository overview and category concepts. Read the `ca
 
 ```json
 "categories": [
-  { "id": "storyboard", "name": "Storyboard System", "priority": "critical", "order": 1 },
+  { "id": "application", "name": "Application Core", "priority": "critical", "order": 1 },
   { "id": "config", "name": "Configuration", "priority": "normal", "order": 5 }
 ]
 ```
@@ -264,7 +256,7 @@ The agent MUST write the repository overview and category concepts. Read the `ca
 - Each category section gets an architectural overview — length determined by `priority`
 - Each link gets a brief one-line meaning statement, written from the file's Meaning section
 - **Cross-link file references** — every file path mentioned in the overview text must link to its architecture doc (same rule as per-file docs)
-- The opening architecture narrative must reflect the **full package inventory** from Step 0 (all `package.json` files), not just the packages currently documented in one category
+- The opening architecture narrative must reflect the **full repository inventory** from Step 0, not just the packages or modules currently documented in one category
 - Write for someone unfamiliar with the codebase — the index is the entry point to understanding the architecture
 
 ### Step 5: Verify

@@ -30,44 +30,53 @@ export REPO_ROOT ARCH_DIR SKILL_DIR FILES_JSON
 # Globs are evaluated relative to REPO_ROOT.
 # Order matters: first match wins for a given file.
 DISCOVERY_RULES=(
-  # Root/package-level config
+  # Root and package-level configuration
   "config|high|vite.config.js"
   "config|high|package*.json"
+  "config|high|pyproject.toml"
+  "config|high|Cargo.toml"
+  "config|high|go.mod"
   "config|medium|eslint.config.js"
   "config|low|playwright.config.*"
-  "config|low|worktop.config.json"
-  "config|low|terminal.config.json"
-  "config|low|toolbar.config.json"
-  "config|low|paste.config.json"
-  "config|low|worktop.config.local.json"
 
   # Tests first so they stay low priority
   "test|low|app/src/**/*.test.jsx"
   "test|low|app/src/**/*.test.js"
+  "test|low|src/**/*.test.ts"
+  "test|low|src/**/*.test.tsx"
+  "test|low|src/**/*.spec.ts"
+  "test|low|src/**/*.spec.tsx"
   "test|low|scripts/**/*.test.js"
   "test|low|test/**/*.test.js"
+  "test|low|tests/**/*.py"
+  "test|low|tests/**/*.go"
+  "test|low|tests/**/*.rs"
 
-  # App surface (UI + screens)
+  # Common application entry points and interfaces
   "entry|high|app/src/main.jsx"
-  "route|high|app/src/screens/*.jsx"
-  "component|high|app/src/**/*.jsx"
-  "component|medium|app/src/**/*.js"
-  "style|low|app/src/**/*.css"
+  "entry|high|src/main.js"
+  "entry|high|src/main.ts"
+  "entry|high|src/index.js"
+  "entry|high|src/index.ts"
+  "interface|high|app/src/**/*.jsx"
+  "interface|high|app/src/**/*.tsx"
+  "interface|medium|app/src/**/*.js"
+  "interface|medium|app/src/**/*.ts"
 
-  # Core runtime and command surface
+  # Core implementation
   "core|high|src/**/*.js"
   "core|high|src/**/*.mjs"
+  "core|high|src/**/*.ts"
+  "core|high|src/**/*.tsx"
+  "core|high|src/**/*.py"
+  "core|high|src/**/*.go"
+  "core|high|src/**/*.rs"
   "core|low|src/**/*.json"
 
-  # Scaffold/deploy package internals
-  "scaffold|medium|scaffold/**/*.js"
-  "scaffold|medium|scaffold/**/*.mjs"
-  "scaffold|medium|scaffold/**/*.jsx"
-  "scaffold|medium|scaffold/**/*.css"
-
-  # Keep explicit package manifests
-  "config|high|scaffold/deployable-web/package.json"
+  # Common workspace package layouts
   "config|high|packages/*/package.json"
+  "config|high|apps/*/package.json"
+  "config|high|crates/*/Cargo.toml"
 )
 
 # ── Helpers ──────────────────────────────────────────────────
