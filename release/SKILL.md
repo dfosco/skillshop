@@ -1,247 +1,128 @@
 ---
 name: release
-description: Creates a versioned release from commits since the last tag. Generates changeset, versions, tags, pushes — CI publishes to npm with OIDC provenance.
+description: Creates a versioned release using the current repository's native versioning, tagging, validation, and publishing workflow.
 metadata:
   author: Daniel Fosco
-  version: "2026.4.08"
+  version: "2026.8.30"
 ---
 
 # Release Skill
 
 > Triggered by: "release", "cut a release", "publish a release", "release a new version", "ship a release", "do a release"
 >
-> **This skill is always invoked manually. It is never called automatically by other skills (including `ship`).**
+> This skill is always invoked manually. Other skills must not trigger a release automatically.
 
 ## What This Does
 
-Creates a versioned release of all `@dfosco/storyboard-*` packages. Generates a changeset from commits since the last release, bumps versions, creates tags, and pushes. CI then publishes to npm (via OIDC Trusted Publishing) and creates a GitHub Release — both with the same description.
-
----
+Orchestrates a release from repository evidence. It does not assume npm, Changesets, fixed package versions, a tag prefix, a workflow filename, or a publishing provider.
 
 ## How to Execute
 
-### Step 1: Determine the last release
+### 1. Establish the release contract
 
-Find the most recent version tag:
+Read repository instructions and release-related files before changing anything:
 
-```bash
-git describe --tags --abbrev=0 --match '@dfosco/storyboard-core@*'
-```
+- `AGENTS.md`, `CONTRIBUTING.md`, release documentation, and package manifests;
+- versioning configuration such as `.changeset/config.json`, release-please, semantic-release, Cargo, Go, Python, or other ecosystem files;
+- package-manager lockfiles and release scripts;
+- CI workflows that publish artifacts or create hosted releases;
+- existing changelogs and recent release commits.
 
-This gives you the tag (e.g. `@dfosco/storyboard-core@3.8.2`). All commits after this tag are part of the new release.
-
-### Step 2: Gather commits since last release
-
-```bash
-git --no-pager log <last-tag>..HEAD --oneline --no-merges
-```
-
-These commits form the release description. Group them by type:
-
-- **Features** — commits starting with `feat:`
-- **Fixes** — commits starting with `fix:`
-- **Other** — everything else worth mentioning (skip `chore:`, `docs:`, `ci:` unless they're user-facing)
-
-### Step 3: Ask the user for bump type and summary
-
-Use `ask_user` to confirm:
-
-1. **Bump type**: patch / minor / major (suggest based on commits — if any `feat:` → suggest minor, if any `BREAKING:` → suggest major, otherwise suggest patch)
-2. **Release channel**: stable / beta / alpha (default: stable)
-3. **Summary**: Show the auto-generated summary from commits and let the user edit or approve it
-
-The summary should be a concise, human-readable description of what changed. Format:
-
-```markdown
-Summary line here (1 sentence)
-
-- First notable change
-- Second notable change  
-- Third notable change
-```
-
-### Step 4: Create the changeset file
-
-Create a `.changeset/<id>.md` file with the approved summary:
+Inspect current state:
 
 ```bash
-CHANGESET_ID=$(node -p "'changeset-' + Date.now().toString(36)")
+git status --short
+git branch --show-current
+git remote -v
+git tag --list --sort=-version:refname
 ```
 
-```markdown
----
-"@dfosco/storyboard-core": <bump_type>
----
+Do not release from a dirty tree unless the documented workflow intentionally consumes those exact changes and the user confirms them. Do not assume releases happen from `main` or from a feature branch; enforce the repository's policy.
 
-<approved summary>
-```
+### 2. Determine scope and previous release
 
-Only `@dfosco/storyboard-core` needs to be listed — the `fixed` config in `.changeset/config.json` bumps all four packages together.
+Identify the package or release unit, its tag family, and the latest reachable release tag. In a monorepo, determine whether packages are independently versioned, linked, or fixed from configuration rather than package counts or naming.
 
-### Step 5: Enter prerelease mode (if beta/alpha)
-
-Only for non-stable releases:
+Use the relevant tag as the start of the release range and verify it:
 
 ```bash
-npx changeset pre enter <tag>   # "beta" or "alpha"
+git rev-parse --verify '<last-tag>^{commit}'
+git --no-pager log '<last-tag>'..HEAD --oneline --no-merges
 ```
 
-### Step 6: Version bump
+Handle a first release explicitly when no prior tag exists.
 
-```bash
-npm run version
-```
+### 3. Propose the release
 
-This runs `changeset version` + `sync-root-version.js`, which:
-- Consumes the changeset file
-- Bumps all package.json versions
-- Updates CHANGELOG.md (this is where the summary appears)
+Derive a suggested semantic bump from actual compatibility impact:
 
-Read back the new version to confirm:
+- `major`: breaking public behavior or API;
+- `minor`: backward-compatible user-facing functionality;
+- `patch`: backward-compatible fixes;
+- use the repository's scheme when it is not semantic versioning.
 
-```bash
-node -p "require('./packages/core/package.json').version"
-```
+Ask the user to confirm the release unit, target version or bump, channel, and generated summary. Show excluded commits and any ambiguity. Do not treat conventional-commit prefixes as proof of compatibility.
 
-### Step 7: Sanity check (prerelease only)
+### 4. Run the native versioning workflow
 
-If prerelease, verify the version contains the tag:
+Prefer documented repository scripts. If the repository uses Changesets:
 
-```bash
-# e.g. 3.9.0-beta.0 must contain "-beta."
-```
+1. Create a changeset listing every affected package required by `.changeset/config.json`.
+2. Enter prerelease mode only for a requested prerelease channel.
+3. Run the repository's version command, or the package-manager equivalent of `changeset version` when no wrapper exists.
+4. Read generated manifests and changelogs to obtain the resulting versions.
 
-If it doesn't, abort and have the user run `npx changeset pre exit` and retry.
+For other release systems, use their checked-in configuration and documented commands. Never substitute a familiar tool merely because the repository lacks one.
 
-### Step 8: Commit
+### 5. Review and validate
 
-```bash
-git add -A
-git commit -m "chore: version packages"
-# or for prerelease:
-git commit -m "chore: version packages (<tag>)"
-```
+Inspect the complete release diff. Confirm that versions, lockfiles, changelogs, generated artifacts, and package relationships changed as intended. Run the repository's required release checks, tests, and builds.
 
-### Step 9: Create git tags
+Stop on unexpected package bumps, missing changelog entries, test failures, or generated files unrelated to the release. Do not discard pre-existing changes.
 
-```bash
-npx changeset tag
-```
+### 6. Confirm irreversible actions
 
-This creates tags like `@dfosco/storyboard-core@3.9.0` for each package.
+Before committing, tagging, pushing, publishing, or dispatching CI, show the exact planned commands and ask for confirmation unless the user's request already explicitly authorized those actions.
 
-### Step 10: Exit prerelease mode (if beta/alpha)
+Use the repository's release commit convention. Create tags with its established command or tag format. Verify every tag points at the intended commit before pushing.
 
-```bash
-npx changeset pre exit
-git add -A
-git commit -m "chore: exit prerelease mode" --allow-empty
-```
+Push a branch and tags separately when CI depends on tag events. Trigger a workflow manually only when repository documentation requires it; discover the workflow name and inputs rather than guessing them.
 
-### Step 11: Push
+### 7. Verify publication
 
-Push branch and tags **separately** — pushing a new branch + tags together in one command can cause GitHub Actions to miss the tag push event.
+Verify each expected artifact through the relevant registry, CI system, and hosted release provider. Compare the published version and release notes with the local release commit. Report pending CI as pending, not successful.
 
-```bash
-git push --set-upstream origin "$(git branch --show-current)" 2>/dev/null || git push
-git push --tags
-```
+If generated changelog text contains inappropriate boilerplate or contributor attribution, preserve the repository's policy and correct the source configuration where practical rather than hard-coding an author's identity.
 
-### Step 12: Trigger publish workflow
+### 8. Report
 
-Always trigger the publish workflow explicitly via `gh workflow run` — do **not** rely on the `push: tags:` event, which is unreliable when pushing from non-main branches.
+Report:
 
-```bash
-gh workflow run release-publish.yml -f tag=@dfosco/storyboard-core@<version>
-```
+- release unit and version;
+- release commit and tags;
+- validations run and their outcomes;
+- pushed refs and triggered workflows;
+- publication URLs or pending jobs;
+- any manual follow-up.
 
-### Step 12.1: Never thank the author (the user IS the author)
+## Failure Recovery
 
-The `@changesets/changelog-github` plugin auto-prefixes every entry with
-`Thanks [@<user>](https://github.com/<user>)! - `. The user is writing
-the release — they don't need to be thanked as a minor contributor in
-their own changelog.
+Inspect state before retrying. A failed release may already have a version commit, local tag, remote tag, registry artifact, or running workflow. Resume with repository-provided recovery scripts when available. Never recreate, move, or delete a published tag without explicit user approval and a documented recovery plan.
 
-`scripts/sync-root-version.js` already strips this from
-`packages/storyboard/CHANGELOG.md` (and root `CHANGELOG.md` if present)
-after `changeset version`. But the GitHub Release body is generated
-separately by the publish workflow and may still contain it. After
-the publish workflow finishes (or right after `gh release create`),
-**always check the release body and strip the prefix** if present:
+## Rules
 
-```bash
-TAG='@dfosco/storyboard@<version>'
-BODY=$(gh release view "$TAG" --json body -q .body)
-CLEAN=$(printf '%s' "$BODY" | sed -E 's/Thanks \[@[^]]+\]\(https:\/\/github\.com\/[^)]+\)! - //g')
-if [ "$BODY" != "$CLEAN" ]; then
-  printf '%s' "$CLEAN" | gh release edit "$TAG" --notes-file -
-fi
-```
-
-**Hard rule: NEVER include "Thanks @<user>" in any release body, changelog
-entry, or commit message you write.** If you see it in generated output,
-strip it before finalizing.
-
-### Step 12.5: Beta changelog (stable releases with preceding betas)
-
-If this is a **stable release** and there were preceding beta/alpha tags for the same major.minor version:
-
-1. List all beta tags: `git tag -l '@dfosco/storyboard-core@<version>-beta.*' --sort=version:refname`
-2. For each beta, get commits since the previous beta (or last stable): `git --no-pager log <prev-tag>..<beta-tag> --oneline --no-merges`
-3. Summarize each beta to 1–3 bullet points of user-facing improvements
-4. Group adjacent tiny betas that are clearly related (e.g. beta.16–18 for a series of build fixes)
-5. Skip betas with only version bumps, chore, or debug commits
-6. **Update all CHANGELOG.md files** (packages/core, react, react-primer, react-reshaped, tiny-canvas) — replace the auto-generated 4.x.0 section with a curated overview + "### Beta releases" sub-section containing the per-beta summaries
-7. **Update the GitHub Release body** with the same content using `gh release edit`
-8. Commit: `git commit -am "docs: rewrite <version> changelogs with beta-by-beta breakdown"` and push
-
-This ensures the changelog captures the full journey of the release, not just the final changeset summary.
-
-### Step 13: Report success
-
-Print:
-
-```
-✅ Version <version> tagged, pushed, and publish triggered!
-
-   Track progress: https://github.com/dfosco/storyboard/actions/workflows/release-publish.yml
-```
-
-### Step 14: Create clips task
-
-If clips is available, create a task under a relevant goal (or create a new goal) to track the release, and close it immediately.
-
----
-
-## Important Rules
-
-1. **Never call this skill automatically.** The user must explicitly ask for a release.
-2. **Always ask the user to confirm** the bump type, channel, and summary before proceeding.
-3. **The summary you write in the changeset file is the source of truth** — it flows into CHANGELOG.md, the GitHub Release body, and the npm package description.
-4. **All four packages bump together** due to the `fixed` config. Only list `@dfosco/storyboard-core` in the changeset frontmatter.
-5. **Prereleases must be done from a branch, not main.** Warn the user if they're on `main` and request a prerelease.
-6. **NEVER thank the author of the commits in any release body, changelog entry, or commit message.** The user is the author — thanking them as a "minor contributor" in their own changelog is wrong. The `@changesets/changelog-github` plugin auto-injects `Thanks [@<user>](https://github.com/<user>)! - ` prefixes; `scripts/sync-root-version.js` strips them from local changelogs, but the GitHub Release body must be cleaned post-publish (see Step 12.1). If you ever see "Thanks @&lt;user&gt;" in a release artifact, remove it.
-
----
+1. Never invoke this skill without an explicit release request.
+2. Never infer package scope, fixed versioning, tag format, changelog paths, or CI workflow names from this skill.
+3. Get confirmation for release scope and version before versioning.
+4. Get confirmation before irreversible remote actions unless already explicitly authorized.
+5. Treat generated release notes as artifacts to review, not unquestioned source material.
+6. Never report success until the expected remote artifacts are verified.
 
 ## Relationship to Other Skills
 
 | Skill | Relationship |
 |-------|-------------|
-| `changeset` | Low-level changeset operations. `release` orchestrates the full flow. |
-| `ship` | Ships features (worktree → PR). Does NOT trigger release. |
-| `worktree` | Used by `ship`, not by `release`. Releases happen on the current branch. |
-
----
-
-## Resuming a Failed Release
-
-If the release fails after versioning (e.g. push failed):
-
-```bash
-npm run release:resume              # stable
-npm run release:resume:beta         # beta
-npm run release:resume:alpha        # alpha
-```
-
-This ensures tags exist, pushes, and lets CI take over publishing.
+| `changeset` | Handles low-level Changesets operations when that tool is configured. |
+| `changelog` | Produces or curates release notes using repository conventions. |
+| `ship` | Delivers code for review; it must not trigger a release automatically. |
+| `worktree` | Provides isolation when the repository's release policy requires it. |
