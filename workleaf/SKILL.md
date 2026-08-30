@@ -1,6 +1,9 @@
 ---
 name: workleaf
 description: Creates an ephemeral sub-worktree (a "workleaf") for quick atomic work — runs its own Vite dev server, squash-merges back into the parent, then self-deletes. Use when asked to create a workleaf, spawn a workleaf, or merge/delete one.
+metadata:
+  author: Daniel Fosco
+  version: "2026.8.25"
 ---
 
 # Workleaf Skill

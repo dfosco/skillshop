@@ -1,0 +1,34 @@
+{
+  "name": "skillz",
+  "version": "0.1.0",
+  "description": "Install bundled agent skills into the current project",
+  "type": "module",
+  "bin": {
+    "skillz": "./src/cli.js"
+  },
+  "files": [
+    "src/",
+    "architecture-scanner/",
+    "change-review/",
+    "changelog/",
+    "clips/",
+    "design-system-catalog/",
+    "interface-craft/",
+    "loop/",
+    "one-shot/",
+    "release/",
+    "shadow-clone/",
+    "ship/",
+    "shots/",
+    "skillz/",
+    "vitest/",
+    "workleaf/",
+    "worktree/"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

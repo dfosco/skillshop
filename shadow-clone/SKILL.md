@@ -1,6 +1,9 @@
 ---
 name: shadow-clone
 description: Analyzes a source repository and generates planning documents for re-implementing it in any language or stack. Use when asked to shadow clone, port, or replicate a repo.
+metadata:
+  author: Daniel Fosco
+  version: "2026.8.25"
 ---
 
 # Shadow Clone

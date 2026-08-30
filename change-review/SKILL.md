@@ -1,6 +1,9 @@
 ---
 name: change-review
 description: "Use when creating, updating, reviewing, or accepting a Worktop Change Request, including merge-readiness, test evidence, sturdy-bit risk, and ADR/FDR impact. Produces semantic review judgment while repository commands enforce CR structure and identity."
+metadata:
+  author: Daniel Fosco
+  version: "2026.8.25"
 ---
 
 # Change review

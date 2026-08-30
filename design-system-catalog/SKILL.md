@@ -1,6 +1,9 @@
 ---
 name: design-system-catalog
 description: Generates a new skill that catalogs all components from a React design system package installed in node_modules. Use when asked to generate a component catalog, catalog a design system, or create a catalog for a package.
+metadata:
+  author: Daniel Fosco
+  version: "2026.8.25"
 ---
 
 # Design System Catalog Generator

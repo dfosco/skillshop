@@ -1,6 +1,9 @@
 ---
 name: changelog
 description: Generates formatted changelog entries from commit ranges. Use when asked to generate a changelog, list what changed, or summarize commits between versions.
+metadata:
+  author: Daniel Fosco
+  version: "2026.8.25"
 ---
 
 # Changelog Skill
