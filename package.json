@@ -1,7 +1,7 @@
 {
   "name": "skillz",
-  "version": "0.1.0",
-  "description": "Install bundled agent skills into the current project",
+  "version": "0.2.0",
+  "description": "Manage bundled agent skills in the current project",
   "type": "module",
   "bin": {
     "skillz": "./src/cli.js"
@@ -14,7 +14,7 @@
     "clips/",
     "design-system-catalog/",
     "interface-craft/",
-    "loop/",
+    "loopz/",
     "one-shot/",
     "release/",
     "shadow-clone/",

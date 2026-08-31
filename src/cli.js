@@ -72,19 +72,21 @@ function printHelp() {
   console.log(`Usage:
   skillz <name> [--version <version>] [--global]
   skillz install <name> [--version <version>] [--global]
+  skillz uninstall <name> [--global]
   skillz update [name]
   skillz list
 
-Install and update skills from the local registry.
+Install, uninstall, and update skills from the local registry.
 
 Options:
-  -g, --global             Install into ~/.agents/skills without a lockfile
+  -g, --global             Use ~/.agents/skills without a lockfile
   -v, --version <version>  Require an exact skill version
   -h, --help               Show this help
 
 Conveniences:
   skillz i <name>          Alias for install
   skillz add <name>        Alias for install
+  skillz rm <name>         Alias for uninstall
   skillz <name>@<version>  Install an exact version
 
 Available skills:
@@ -269,6 +271,34 @@ function installLocal(name, requestedVersion, cwd) {
   console.log(`Wrote ${path.join(root, lockFileName)}`);
 }
 
+function uninstallGlobal(name) {
+  const targetDir = path.join(os.homedir(), '.agents', 'skills', name);
+  if (!fs.existsSync(targetDir)) {
+    throw new CliError(`${name} is not installed globally at ${targetDir}`);
+  }
+
+  fs.rmSync(targetDir, { recursive: true });
+  console.log(`Uninstalled ${name} from ${targetDir}`);
+}
+
+function uninstallLocal(name, cwd) {
+  const root = findLockRoot(cwd);
+  if (!root) throw new CliError(`no ${lockFileName} found in this project`);
+
+  const lock = readLock(root);
+  if (!lock.skills[name]) {
+    throw new CliError(`${name} is not listed in ${path.join(root, lockFileName)}`);
+  }
+
+  const targetDir = lockedTarget(root, name, lock.skills[name]);
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  delete lock.skills[name];
+  writeLock(root, lock);
+
+  console.log(`Uninstalled ${name} from ${targetDir}`);
+  console.log(`Updated ${path.join(root, lockFileName)}`);
+}
+
 function updateLocal(requestedName, cwd) {
   const root = findLockRoot(cwd);
   if (!root) throw new CliError(`no ${lockFileName} found in this project`);
@@ -279,7 +309,6 @@ function updateLocal(requestedName, cwd) {
   }
 
   const names = requestedName ? [requestedName] : Object.keys(lock.skills);
-  if (!names.includes('skillz')) names.push('skillz');
   const agentDir = inferredAgentDir(root, lock, cwd);
 
   const updates = [...new Set(names)].sort().map((name) => {
@@ -372,6 +401,18 @@ function main(argv) {
     if (requestedVersion) throw new CliError('update uses the current registry versions and does not accept --version');
     if (positional.length > 2) throw new CliError('update accepts at most one locked skill name');
     updateLocal(positional[1] ?? null, process.cwd());
+    return;
+  }
+
+  const uninstallAliases = new Set(['uninstall', 'remove', 'rm']);
+  if (uninstallAliases.has(command)) {
+    if (requestedVersion) throw new CliError('uninstall does not accept --version');
+    if (positional.length !== 2) throw new CliError('uninstall expects exactly one skill name');
+
+    const name = positional[1];
+    validateSkillName(name);
+    if (globalInstall) uninstallGlobal(name);
+    else uninstallLocal(name, process.cwd());
     return;
   }
 

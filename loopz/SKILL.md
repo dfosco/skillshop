@@ -1,14 +1,14 @@
 ---
-name: loop
+name: loopz
 description: Continue one or more clips goals autonomously in the current task by repeatedly reassessing remaining work, doing the next actionable item, and stopping only after the scoped goals and internal tasks are verified complete or genuinely blocked. Use when the user asks to loop, keep going, babysit, or work continuously on clips goals. Do not use for unrelated recurring reports or monitoring.
 metadata:
   author: Daniel Fosco
-  version: "2026.8.30"
+  version: "2026.8.31"
 ---
 
-# Loop
+# Loopz
 
-`loop` is the autonomous continuation layer for `clips`. Use `clips` for goal, task, and repository-record semantics. Keep reasoning and using tools in the current task until the completion contract is satisfied or a genuine blocker is reached.
+`loopz` is the autonomous continuation layer for `clips`. Use `clips` for goal, task, and repository-record semantics. Keep reasoning and using tools in the current task until the completion contract is satisfied or a genuine blocker is reached.
 
 This skill controls execution behavior in the current task. It does not create background jobs or promise future execution.
 
@@ -27,7 +27,7 @@ Before continuing, read the `clips` skill and resolve the loop scope:
 
 If the user describes a goal that does not exist in clips, use the normal `clips` goal-creation workflow first. Start the loop only after the resulting goal ref and scope are known.
 
-Summarize the completion contract with the selected goal refs, their acceptance criteria, and any internal tasks. Invoking `loop` authorizes continued execution within that contract, including moving from one scoped clips task to the next without asking for confirmation each time. It does not grant permission for destructive operations, new external side effects, production changes, purchases, or scope expansion.
+Summarize the completion contract with the selected goal refs, their acceptance criteria, and any internal tasks. Invoking `loopz` authorizes continued execution within that contract, including moving from one scoped clips task to the next without asking for confirmation each time. It does not grant permission for destructive operations, new external side effects, production changes, purchases, or scope expansion.
 
 ## Continuation workflow
 

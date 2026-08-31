@@ -1,9 +1,9 @@
 ---
 name: skillz
-description: Manage repository-local agent skills from the installed skillz registry. Use when a repository has a .skillz-lock or the user asks to install, pin, list, or update local skills with skillz.
+description: Manage repository-local agent skills from the installed skillz registry. Use when a repository has a .skillz-lock or the user asks to install, uninstall, pin, list, or update local skills with skillz.
 metadata:
   author: Daniel Fosco
-  version: "2026.8.25"
+  version: "2026.8.31"
 ---
 
 # Skillz — Local Skill Registry
@@ -38,6 +38,16 @@ skillz update
 ```
 
 This replaces every skill listed in `.skillz-lock` with the current local-registry copy and updates its locked metadata. Use `skillz update <name>` to update one managed skill. Updates replace managed directories, so make source changes in the registry rather than editing installed copies.
+
+## Uninstall a skill
+
+```bash
+skillz uninstall <name>
+skillz remove <name>
+skillz rm <name>
+```
+
+Local uninstall removes the named directory only when it is listed in `.skillz-lock`, then removes its lock entry. It must leave unlisted directories alone. Later updates honor the remaining lock entries and do not restore an uninstalled skill. Use `--global` to explicitly remove the same name from `~/.agents/skills`; global installs have no lockfile.
 
 ## Boundaries
 

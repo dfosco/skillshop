@@ -107,6 +107,86 @@ test('updates every locked skill without adopting unlisted directories', () => {
   }
 });
 
+test('uninstalls only a named locked skill and updates the lockfile', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    const unmanagedManifest = path.join(root, '.agents', 'skills', 'manual', 'SKILL.md');
+    fs.mkdirSync(path.dirname(unmanagedManifest), { recursive: true });
+    fs.writeFileSync(unmanagedManifest, 'unmanaged');
+
+    const output = run(root, ['uninstall', 'changelog']);
+
+    assert.match(output, /^Uninstalled changelog /m);
+    assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'changelog')));
+    assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
+    assert.deepEqual(Object.keys(readLock(root).skills), ['skillz']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('update does not restore a skill removed from the lockfile', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    run(root, ['uninstall', 'skillz']);
+    run(root, ['update']);
+
+    assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'skillz')));
+    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('uninstall rejects skills that are not managed by the project lockfile', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    const unmanagedManifest = path.join(root, '.agents', 'skills', 'manual', 'SKILL.md');
+    fs.mkdirSync(path.dirname(unmanagedManifest), { recursive: true });
+    fs.writeFileSync(unmanagedManifest, 'unmanaged');
+
+    const result = spawnSync(process.execPath, [cliPath, 'rm', 'manual'], {
+      cwd: root,
+      encoding: 'utf8'
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /manual is not listed/);
+    assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('installs and uninstalls a global skill without creating a lockfile', () => {
+  const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const env = { ...process.env, HOME: fakeHome };
+  try {
+    execFileSync(process.execPath, [cliPath, 'one-shot', '--global'], {
+      cwd: root,
+      encoding: 'utf8',
+      env
+    });
+
+    const output = execFileSync(process.execPath, [cliPath, 'remove', 'one-shot', '--global'], {
+      cwd: root,
+      encoding: 'utf8',
+      env
+    });
+
+    assert.match(output, /^Uninstalled one-shot /m);
+    assert.ok(!fs.existsSync(path.join(fakeHome, '.agents', 'skills', 'one-shot')));
+    assert.ok(!fs.existsSync(path.join(root, '.skillz-lock')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
 test('every listed registry skill has author and version metadata', () => {
   const output = run(repositoryRoot, ['list']);
   for (const name of [
@@ -116,7 +196,7 @@ test('every listed registry skill has author and version metadata', () => {
     'clips',
     'design-system-catalog',
     'interface-craft',
-    'loop',
+    'loopz',
     'one-shot',
     'release',
     'shadow-clone',

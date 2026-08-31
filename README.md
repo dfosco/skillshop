@@ -55,6 +55,16 @@ skillz update one-shot
 
 Updates replace managed skill directories. Make changes in this registry rather than editing installed copies. Directories absent from `.skillz-lock` are left alone.
 
+Uninstall one managed skill:
+
+```bash
+skillz uninstall one-shot
+skillz remove one-shot
+skillz rm one-shot
+```
+
+Local uninstall only removes a directory listed in `.skillz-lock`, then removes that entry from the lockfile. Untracked directories are left alone, and later updates do not restore the uninstalled skill.
+
 To install a skill globally without creating a project lockfile:
 
 ```bash
@@ -62,6 +72,7 @@ skillz one-shot --global
 ```
 
 Global skills are written to `~/.agents/skills` and are not tracked or updated by `skillz update`.
+Remove one explicitly with `skillz uninstall one-shot --global`.
 
 ## Version behavior
 
