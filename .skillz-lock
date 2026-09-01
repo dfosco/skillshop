@@ -3,7 +3,7 @@
   "registry": "local",
   "skills": {
     "skillz": {
-      "version": "2026.8.31",
+      "version": "2026.9.1",
       "author": "Daniel Fosco",
       "path": ".agents/skills/skillz"
     }

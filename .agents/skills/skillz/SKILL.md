@@ -18,6 +18,7 @@ Run commands from anywhere inside the repository:
 skillz <name>
 skillz install <name>
 skillz i <name>
+skillz add <name>
 ```
 
 The CLI finds the project's agent directory, installs the full skill package under its `skills/` subdirectory, refreshes every skill already listed in `.skillz-lock`, and updates the lockfile. It prefers an existing `.agents`, then `.github`, then `.codex`, and creates `.agents` at the Git root when none exists. Local installs are recorded in `~/.skillz/repositories.json`; `.skillz-lock` and its managed skill paths are added to the repository's Git `info/exclude`.
@@ -27,27 +28,34 @@ To require the exact version currently available from the local registry:
 ```bash
 skillz <name> --version <version>
 skillz <name>@<version>
+skillz install <name> --version <version>
+skillz <name> --global
 ```
 
-The local registry contains one current version per skill. Do not claim that an unavailable historical version can be resolved; the command must fail on a version mismatch.
+`--global` (or `-g`) installs into `~/.agents/skills` without a project lockfile. The local registry contains one current version per skill. `--version` (or `-v`) is an exact compatibility check; do not claim that an unavailable historical version can be resolved.
 
 ## Update managed skills
 
 ```bash
 skillz update
+skillz up
+skillz update <name>
+skillz up <name>
 skillz update --push
+skillz up --push
 ```
 
-This replaces every skill listed in `.skillz-lock` with the current local-registry copy and updates its locked metadata. Use `skillz update <name>` to update one managed skill. Use `skillz update --push` to update every centrally registered repository. Updates replace managed directories, so make source changes in the registry rather than editing installed copies.
+`update` with no name replaces every skill listed in the current repository's `.skillz-lock` and updates its locked metadata. A name updates only that managed skill. `--push` updates every centrally registered repository and cannot be combined with a skill name. Updates replace managed directories, so make source changes in the registry rather than editing installed copies. Global installs are not tracked and cannot be updated with this command; reinstall them by name with `--global`.
 
 ## Migrate existing repositories
 
 ```bash
 skillz migrate
 skillz migrate ~/workspace
+skillz migrate ~/workspace ~/src
 ```
 
-Migration discovers existing lockfiles, registers their repositories, reconciles Git `info/exclude`, and removes managed dependencies from the Git index without deleting their working-tree files. Already committed dependencies appear as staged deletions that must be committed.
+With no roots, migration scans the home directory. One or more roots constrain discovery. Migration discovers existing lockfiles, registers their repositories, reconciles Git `info/exclude`, and removes managed dependencies from the Git index without deleting their working-tree files. Already committed dependencies appear as staged deletions that must be committed.
 
 ## Uninstall a skill
 
@@ -55,9 +63,23 @@ Migration discovers existing lockfiles, registers their repositories, reconciles
 skillz uninstall <name>
 skillz remove <name>
 skillz rm <name>
+skillz uninstall <name> --global
 ```
 
 Local uninstall removes the named directory only when it is listed in `.skillz-lock`, then removes its lock entry. It must leave unlisted directories alone. Later updates honor the remaining lock entries and do not restore an uninstalled skill. Use `--global` to explicitly remove the same name from `~/.agents/skills`; global installs have no lockfile.
+
+## Inspect the registry and CLI
+
+```bash
+skillz list
+skillz ls
+skillz --version
+skillz -v
+skillz --help
+skillz -h
+```
+
+`list` prints every available skill with its exact version and author. `--version` prints the CLI package version when used alone; when paired with an install it requires that exact skill version. With no arguments, `skillz` prints help and the available skill names.
 
 ## Boundaries
 
