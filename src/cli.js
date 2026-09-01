@@ -4,14 +4,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 const lockFileName = '.skillz-lock';
 const registryFileName = 'repositories.json';
+const configFileName = 'config.json';
 const excludeBlockStart = '# >>> skillz managed dependencies >>>';
 const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
+const agentOptions = [
+  { id: 'copilot', label: 'Copilot', local: '.github/skills', global: '.copilot/skills' },
+  { id: 'claude', label: 'Claude', local: '.claude/skills', global: '.claude/skills' },
+  { id: 'codex', label: 'Codex', local: '.agents/skills', global: '.agents/skills' },
+  { id: 'opencode', label: 'OpenCode', local: '.agents/skills', global: '.agents/skills' },
+  { id: 'others', label: 'Others', local: '.agents/skills', global: '.agents/skills' }
+];
 
 class CliError extends Error {}
 
@@ -74,6 +83,8 @@ function availableSkills() {
 
 function printHelp() {
   console.log(`Usage:
+  skillz init
+  skillz config agents
   skillz <name> [--version <version>] [--global]
   skillz install <name> [--version <version>] [--global]
   skillz uninstall <name> [--global]
@@ -85,7 +96,7 @@ function printHelp() {
 Install, uninstall, and update skills from the local registry.
 
 Options:
-  -g, --global             Use ~/.agents/skills without a lockfile
+  -g, --global             Use configured system skill directories without a lockfile
       --push               Update every registered repository
   -v, --version <version>  Require an exact skill version
   -h, --help               Show this help
@@ -98,6 +109,114 @@ Conveniences:
 
 Available skills:
   ${availableSkills().join('\n  ')}`);
+}
+
+function skillzHome() {
+  return process.env.SKILLZ_HOME || path.join(os.homedir(), '.skillz');
+}
+
+function configPath() {
+  return path.join(skillzHome(), configFileName);
+}
+
+function readConfig() {
+  const filePath = configPath();
+  if (!fs.existsSync(filePath)) return null;
+
+  let config;
+  try {
+    config = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    throw new CliError(`cannot parse ${filePath}: ${error.message}`);
+  }
+
+  const knownAgents = new Set(agentOptions.map(({ id }) => id));
+  if (
+    config?.configVersion !== 1 ||
+    !Array.isArray(config.agents) ||
+    config.agents.length === 0 ||
+    config.agents.some((agent) => typeof agent !== 'string' || !knownAgents.has(agent))
+  ) {
+    throw new CliError(`${filePath} is not a supported skillz config`);
+  }
+
+  return config;
+}
+
+function writeConfig(agents) {
+  const filePath = configPath();
+  const config = { configVersion: 1, agents: [...new Set(agents)] };
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporaryPath = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(temporaryPath, `${JSON.stringify(config, null, 2)}\n`);
+  fs.renameSync(temporaryPath, filePath);
+}
+
+function configuredAgents(config) {
+  return config.agents.map((id) => agentOptions.find((option) => option.id === id));
+}
+
+function configuredSkillDirectories(config, scope, root = null) {
+  const base = scope === 'local' ? root : os.homedir();
+  return uniqueDestinations(configuredAgents(config).map((agent) => path.join(base, agent[scope])));
+}
+
+async function selectAgents() {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  console.log('Which agents do you use? Select one or more:');
+  for (const [index, agent] of agentOptions.entries()) {
+    console.log(`  ${index + 1}. ${agent.label}`);
+  }
+  console.log('You can change this later with `skillz config agents`.');
+
+  try {
+    while (true) {
+      if (process.stdin.readableEnded) throw new CliError('agent selection requires an answer');
+      let onEnd;
+      const inputEnded = new Promise((_, reject) => {
+        onEnd = () => reject(new CliError('agent selection requires an answer'));
+        process.stdin.once('end', onEnd);
+      });
+      let answer;
+      try {
+        answer = await Promise.race([
+          terminal.question('Enter numbers separated by commas: '),
+          inputEnded
+        ]);
+      } finally {
+        process.stdin.off('end', onEnd);
+      }
+      const indexes = answer.split(',').map((value) => Number(value.trim()) - 1);
+      if (
+        indexes.length > 0 &&
+        indexes.every((index) => Number.isInteger(index) && index >= 0 && index < agentOptions.length)
+      ) {
+        return [...new Set(indexes.map((index) => agentOptions[index].id))];
+      }
+      console.log(`Choose one or more numbers from 1 to ${agentOptions.length}.`);
+    }
+  } finally {
+    terminal.close();
+  }
+}
+
+async function configureAgents() {
+  const agents = await selectAgents();
+  writeConfig(agents);
+  const labels = configuredAgents({ agents }).map(({ label }) => label);
+  console.log(`Configured agents: ${labels.join(', ')}`);
+  console.log(`Wrote ${configPath()}`);
+}
+
+async function initialize() {
+  const config = readConfig();
+  if (!config) {
+    await configureAgents();
+    return;
+  }
+
+  console.log(`Agents already configured: ${configuredAgents(config).map(({ label }) => label).join(', ')}`);
+  console.log('Change this setting with `skillz config agents`.');
 }
 
 function projectRoot(startDir) {
@@ -149,7 +268,7 @@ function resolveAgentDir(cwd) {
 }
 
 function emptyLock() {
-  return { lockfileVersion: 1, registry: 'local', skills: {} };
+  return { lockfileVersion: 2, registry: 'local', skills: {} };
 }
 
 function readLock(root) {
@@ -163,7 +282,7 @@ function readLock(root) {
     throw new CliError(`cannot parse ${lockPath}: ${error.message}`);
   }
 
-  if (lock?.lockfileVersion !== 1 || lock.registry !== 'local' || !lock.skills || Array.isArray(lock.skills)) {
+  if (![1, 2].includes(lock?.lockfileVersion) || lock.registry !== 'local' || !lock.skills || Array.isArray(lock.skills)) {
     throw new CliError(`${lockPath} is not a supported skillz lockfile`);
   }
 
@@ -174,34 +293,52 @@ function relativePath(root, target) {
   return path.relative(root, target).split(path.sep).join('/');
 }
 
-function lockedTarget(root, name, entry) {
-  if (!entry || typeof entry.path !== 'string') {
-    throw new CliError(`lock entry for ${name} has no install path`);
+function lockedTargets(root, name, entry) {
+  const paths = Array.isArray(entry?.paths) ? entry.paths : [entry?.path];
+  if (paths.length === 0 || paths.some((targetPath) => typeof targetPath !== 'string')) {
+    throw new CliError(`lock entry for ${name} has no install paths`);
   }
 
-  const target = path.resolve(root, entry.path);
-  const relative = path.relative(root, target);
-  if (relative === '' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new CliError(`lock entry for ${name} points outside the project`);
-  }
-  if (path.basename(target) !== name || path.basename(path.dirname(target)) !== 'skills') {
-    throw new CliError(`lock entry for ${name} is not a skills/${name} directory`);
-  }
-
-  return target;
+  return uniqueDestinations(paths.map((targetPath) => {
+    const target = path.resolve(root, targetPath);
+    const relative = path.relative(root, target);
+    if (relative === '' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new CliError(`lock entry for ${name} points outside the project`);
+    }
+    if (path.basename(target) !== name || path.basename(path.dirname(target)) !== 'skills') {
+      throw new CliError(`lock entry for ${name} is not a skills/${name} directory`);
+    }
+    assertLocalDestination(root, target, `lock entry for ${name}`);
+    return target;
+  }));
 }
 
-function inferredAgentDir(root, lock, cwd) {
+function inferredSkillDirectories(root, lock, cwd) {
   const preferredName = lock.skills.skillz ? 'skillz' : Object.keys(lock.skills).sort()[0];
-  if (!preferredName) return resolveAgentDir(cwd);
-  return path.dirname(path.dirname(lockedTarget(root, preferredName, lock.skills[preferredName])));
+  if (!preferredName) return [path.join(resolveAgentDir(cwd), 'skills')];
+  return lockedTargets(root, preferredName, lock.skills[preferredName]).map((target) => path.dirname(target));
+}
+
+function localSkillDirectories(root, lock, cwd) {
+  const config = readConfig();
+  const directories = config
+    ? configuredSkillDirectories(config, 'local', root)
+    : inferredSkillDirectories(root, lock, cwd);
+  for (const directory of directories) assertLocalDestination(root, directory, 'agent skill directory');
+  return directories;
 }
 
 function writeLock(root, lock) {
   const skills = Object.fromEntries(
-    Object.entries(lock.skills).sort(([left], [right]) => left.localeCompare(right))
+    Object.entries(lock.skills)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([name, entry]) => [name, {
+        version: entry.version,
+        author: entry.author,
+        paths: lockedTargets(root, name, entry).map((target) => relativePath(root, target)).sort()
+      }])
   );
-  const stableLock = { lockfileVersion: 1, registry: 'local', skills };
+  const stableLock = { lockfileVersion: 2, registry: 'local', skills };
   const lockPath = path.join(root, lockFileName);
   const temporaryPath = `${lockPath}.tmp-${process.pid}`;
   fs.writeFileSync(temporaryPath, `${JSON.stringify(stableLock, null, 2)}\n`);
@@ -209,8 +346,7 @@ function writeLock(root, lock) {
 }
 
 function registryPath() {
-  const directory = process.env.SKILLZ_HOME || path.join(os.homedir(), '.skillz');
-  return path.join(directory, registryFileName);
+  return path.join(skillzHome(), registryFileName);
 }
 
 function readRegistry() {
@@ -240,6 +376,49 @@ function canonicalPath(target) {
     return fs.realpathSync.native(target);
   } catch {
     return path.resolve(target);
+  }
+}
+
+function canonicalDestination(target) {
+  let existing = path.resolve(target);
+  const missing = [];
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return path.resolve(target);
+    missing.unshift(path.basename(existing));
+    existing = parent;
+  }
+  return path.join(canonicalPath(existing), ...missing);
+}
+
+function assertLocalDestination(root, target, label) {
+  const relative = path.relative(canonicalDestination(root), canonicalDestination(target));
+  if (relative === '' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new CliError(`${label} resolves outside the project`);
+  }
+}
+
+function uniqueDestinations(targets) {
+  const seen = new Set();
+  return targets.filter((target) => {
+    const destination = canonicalDestination(target);
+    if (seen.has(destination)) return false;
+    seen.add(destination);
+    return true;
+  });
+}
+
+function staleTargets(previousTargets, targetDirs) {
+  const destinations = new Set(targetDirs.map(canonicalDestination));
+  return previousTargets.filter((target) => !destinations.has(canonicalDestination(target)));
+}
+
+function assertTargetsAvailable(name, targetDirs, previousTargets) {
+  const managedDestinations = new Set(previousTargets.map(canonicalDestination));
+  for (const targetDir of targetDirs) {
+    if (fs.existsSync(targetDir) && !managedDestinations.has(canonicalDestination(targetDir))) {
+      throw new CliError(`${targetDir} exists and is not managed as ${name} in ${lockFileName}`);
+    }
   }
 }
 
@@ -276,7 +455,9 @@ function managedGitPaths(root, lock) {
   const paths = [scopedPath(lockFileName)];
 
   for (const [name, entry] of Object.entries(lock.skills)) {
-    paths.push(scopedPath(relativePath(root, lockedTarget(root, name, entry))));
+    for (const target of lockedTargets(root, name, entry)) {
+      paths.push(scopedPath(relativePath(root, target)));
+    }
   }
 
   if (scope.startsWith('../') || path.isAbsolute(scope)) {
@@ -362,31 +543,43 @@ function installAt(name, requestedVersion, targetDir) {
   return { ...metadata, targetDir, updating };
 }
 
-function lockEntry(root, result) {
+function lockEntry(root, results) {
+  const [result] = results;
   return {
     version: result.version,
     author: result.author,
-    path: relativePath(root, result.targetDir)
+    paths: results.map(({ targetDir }) => relativePath(root, targetDir)).sort()
   };
 }
 
 function installGlobal(name, requestedVersion) {
-  const targetDir = path.join(os.homedir(), '.agents', 'skills', name);
-  const result = installAt(name, requestedVersion, targetDir);
-  console.log(`${result.updating ? 'Updated' : 'Installed'} ${name}@${result.version} at ${targetDir}`);
+  const config = readConfig();
+  const skillDirectories = config
+    ? configuredSkillDirectories(config, 'global')
+    : [path.join(os.homedir(), '.agents', 'skills')];
+
+  for (const skillDirectory of skillDirectories) {
+    const targetDir = path.join(skillDirectory, name);
+    const result = installAt(name, requestedVersion, targetDir);
+    console.log(`${result.updating ? 'Updated' : 'Installed'} ${name}@${result.version} at ${targetDir}`);
+  }
 }
 
 function installLocal(name, requestedVersion, cwd) {
   const root = findLockRoot(cwd) ?? projectRoot(cwd);
   const lock = readLock(root);
-  const agentDir = inferredAgentDir(root, lock, cwd);
+  const config = readConfig();
+  const skillDirectories = localSkillDirectories(root, lock, cwd);
   const names = [...new Set([...Object.keys(lock.skills), name, 'skillz'])].sort();
   const installs = names.map((skillName) => {
     const metadata = skillMetadata(skillName);
-    const targetDir = lock.skills[skillName]
-      ? lockedTarget(root, skillName, lock.skills[skillName])
-      : path.join(agentDir, 'skills', skillName);
-    return { metadata, targetDir };
+    const targetDirs = config || !lock.skills[skillName]
+      ? skillDirectories.map((directory) => path.join(directory, skillName))
+      : lockedTargets(root, skillName, lock.skills[skillName]);
+    const previousTargets = lock.skills[skillName]
+      ? lockedTargets(root, skillName, lock.skills[skillName])
+      : [];
+    return { metadata, targetDirs, previousTargets };
   });
   const requestedMetadata = installs.find(({ metadata }) => metadata.name === name).metadata;
   if (requestedVersion && requestedVersion !== requestedMetadata.version) {
@@ -394,14 +587,22 @@ function installLocal(name, requestedVersion, cwd) {
       `${name}@${requestedVersion} is unavailable; local registry provides ${name}@${requestedMetadata.version}`
     );
   }
+  for (const { metadata, targetDirs, previousTargets } of installs) {
+    assertTargetsAvailable(metadata.name, targetDirs, previousTargets);
+  }
 
-  for (const { metadata, targetDir } of installs) {
+  for (const { metadata, targetDirs, previousTargets } of installs) {
     const version = metadata.name === name ? requestedVersion : null;
-    const result = installAt(metadata.name, version, targetDir);
-    lock.skills[result.name] = lockEntry(root, result);
-    console.log(
-      `${result.updating ? 'Updated' : 'Installed'} ${result.name}@${result.version} at ${result.targetDir}`
-    );
+    const results = targetDirs.map((targetDir) => installAt(metadata.name, version, targetDir));
+    for (const staleTarget of staleTargets(previousTargets, targetDirs)) {
+      fs.rmSync(staleTarget, { recursive: true, force: true });
+    }
+    lock.skills[metadata.name] = lockEntry(root, results);
+    for (const result of results) {
+      console.log(
+        `${result.updating ? 'Updated' : 'Installed'} ${result.name}@${result.version} at ${result.targetDir}`
+      );
+    }
   }
 
   writeLock(root, lock);
@@ -410,13 +611,20 @@ function installLocal(name, requestedVersion, cwd) {
 }
 
 function uninstallGlobal(name) {
-  const targetDir = path.join(os.homedir(), '.agents', 'skills', name);
-  if (!fs.existsSync(targetDir)) {
-    throw new CliError(`${name} is not installed globally at ${targetDir}`);
+  const config = readConfig();
+  const skillDirectories = config
+    ? configuredSkillDirectories(config, 'global')
+    : [path.join(os.homedir(), '.agents', 'skills')];
+  const targets = skillDirectories.map((directory) => path.join(directory, name));
+  const installedTargets = targets.filter((target) => fs.existsSync(target));
+  if (installedTargets.length === 0) {
+    throw new CliError(`${name} is not installed globally in the configured skill directories`);
   }
 
-  fs.rmSync(targetDir, { recursive: true });
-  console.log(`Uninstalled ${name} from ${targetDir}`);
+  for (const targetDir of installedTargets) {
+    fs.rmSync(targetDir, { recursive: true });
+    console.log(`Uninstalled ${name} from ${targetDir}`);
+  }
 }
 
 function uninstallLocal(name, cwd) {
@@ -428,13 +636,13 @@ function uninstallLocal(name, cwd) {
     throw new CliError(`${name} is not listed in ${path.join(root, lockFileName)}`);
   }
 
-  const targetDir = lockedTarget(root, name, lock.skills[name]);
-  fs.rmSync(targetDir, { recursive: true, force: true });
+  const targetDirs = lockedTargets(root, name, lock.skills[name]);
+  for (const targetDir of targetDirs) fs.rmSync(targetDir, { recursive: true, force: true });
   delete lock.skills[name];
   writeLock(root, lock);
   maintainRepository(root, lock);
 
-  console.log(`Uninstalled ${name} from ${targetDir}`);
+  for (const targetDir of targetDirs) console.log(`Uninstalled ${name} from ${targetDir}`);
   console.log(`Updated ${path.join(root, lockFileName)}`);
 }
 
@@ -448,20 +656,30 @@ function updateLocal(requestedName, cwd, options = {}) {
   }
 
   const names = requestedName ? [requestedName] : Object.keys(lock.skills);
-  const agentDir = inferredAgentDir(root, lock, cwd);
+  const config = readConfig();
+  const skillDirectories = localSkillDirectories(root, lock, cwd);
 
   const updates = [...new Set(names)].sort().map((name) => {
     const metadata = skillMetadata(name);
-    const targetDir = lock.skills[name]
-      ? lockedTarget(root, name, lock.skills[name])
-      : path.join(agentDir, 'skills', name);
-    return { metadata, targetDir };
+    const targetDirs = config
+      ? skillDirectories.map((directory) => path.join(directory, name))
+      : lockedTargets(root, name, lock.skills[name]);
+    const previousTargets = lockedTargets(root, name, lock.skills[name]);
+    return { metadata, targetDirs, previousTargets };
   });
+  for (const { metadata, targetDirs, previousTargets } of updates) {
+    assertTargetsAvailable(metadata.name, targetDirs, previousTargets);
+  }
 
-  for (const { metadata, targetDir } of updates) {
-    const result = installAt(metadata.name, null, targetDir);
-    lock.skills[result.name] = lockEntry(root, result);
-    console.log(`Updated ${result.name}@${result.version} at ${targetDir}`);
+  for (const { metadata, targetDirs, previousTargets } of updates) {
+    const results = targetDirs.map((targetDir) => installAt(metadata.name, null, targetDir));
+    for (const staleTarget of staleTargets(previousTargets, targetDirs)) {
+      fs.rmSync(staleTarget, { recursive: true, force: true });
+    }
+    lock.skills[metadata.name] = lockEntry(root, results);
+    for (const result of results) {
+      console.log(`Updated ${result.name}@${result.version} at ${result.targetDir}`);
+    }
   }
 
   writeLock(root, lock);
@@ -617,7 +835,7 @@ function listSkills() {
   }
 }
 
-function main(argv) {
+async function main(argv) {
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
     printHelp();
     return;
@@ -629,6 +847,22 @@ function main(argv) {
 
   const { positional, globalInstall, pushUpdate, requestedVersion } = parseArgs(argv);
   const command = positional[0];
+
+  if (command === 'init') {
+    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate) {
+      throw new CliError('init does not accept arguments or options');
+    }
+    await initialize();
+    return;
+  }
+
+  if (command === 'config') {
+    if (positional.length !== 2 || positional[1] !== 'agents' || requestedVersion || globalInstall || pushUpdate) {
+      throw new CliError('config expects `agents` and does not accept options');
+    }
+    await configureAgents();
+    return;
+  }
 
   if (command === 'list' || command === 'ls') {
     if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate) {
@@ -686,7 +920,7 @@ function main(argv) {
 }
 
 try {
-  main(process.argv.slice(2));
+  await main(process.argv.slice(2));
 } catch (error) {
   if (!(error instanceof CliError)) throw error;
   console.error(`skillz: ${error.message}`);

@@ -24,6 +24,24 @@ npm install
 npm link
 ```
 
+Configure installation destinations the first time you use skillz:
+
+```bash
+skillz init
+```
+
+The prompt accepts multiple agents. The selection is stored in `~/.skillz/config.json` and can be changed later with `skillz config agents`.
+
+| Agent | Project path | System path |
+|---|---|---|
+| Copilot | `.github/skills` | `~/.copilot/skills` |
+| Claude | `.claude/skills` | `~/.claude/skills` |
+| Codex | `.agents/skills` | `~/.agents/skills` |
+| OpenCode | `.agents/skills` | `~/.agents/skills` |
+| Others | `.agents/skills` | `~/.agents/skills` |
+
+Agents that share a path produce one installed copy in that destination.
+
 ## Usage
 
 List the bundled skills and their versions:
@@ -40,13 +58,7 @@ skillz install one-shot
 skillz one-shot@2026.8.21
 ```
 
-The CLI installs into the first existing agent directory in this order:
-
-1. `.agents`
-2. `.github`
-3. `.codex`
-
-If none exists, it creates `.agents` at the Git repository root. Each local install also adds the `skillz` guidance skill, refreshes every skill already listed in `.skillz-lock`, and writes exact versions, authors, and install paths back to the lockfile.
+The CLI installs into every distinct project path selected by `skillz init`. Each local install also adds the `skillz` guidance skill, refreshes every skill already listed in `.skillz-lock`, and writes exact versions, authors, and install paths back to the lockfile. Changing the agent setting moves managed local copies to the newly configured paths on the next install or update. Existing installations made before initialization retain the previous directory-detection behavior until a configuration is saved.
 
 Every project-local install is registered by absolute path in `~/.skillz/repositories.json`. This central registry drives cross-repository updates; exact installation details remain in each project's `.skillz-lock`.
 
@@ -65,7 +77,7 @@ Update every registered repository:
 skillz update --push
 ```
 
-A push update continues through the central registry, updates each repository from its lockfile, and removes registry entries whose lockfile no longer exists. Explicitly global skills in `~/.agents/skills` are separate and are not currently tracked for updates.
+A push update continues through the central registry, updates each repository from its lockfile, and removes registry entries whose lockfile no longer exists. Explicitly global skills in the configured system paths are separate and are not currently tracked for updates.
 
 ## Migrate existing installations
 
@@ -94,8 +106,8 @@ To install a skill globally without creating a project lockfile:
 skillz one-shot --global
 ```
 
-Global skills are written to `~/.agents/skills` and are not tracked or updated by project or cross-repository updates.
-Remove one explicitly with `skillz uninstall one-shot --global`.
+Global skills are written to every distinct system path selected by `skillz init` and are not tracked or updated by project or cross-repository updates.
+Remove one explicitly with `skillz uninstall one-shot --global`. Because global copies are untracked, change the configured agents only after removing any global skills that should not remain in the old paths.
 
 ## Version behavior
 

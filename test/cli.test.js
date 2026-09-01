@@ -35,6 +35,177 @@ function readRegistry(directory) {
   return JSON.parse(fs.readFileSync(path.join(directory, 'repositories.json'), 'utf8'));
 }
 
+function readConfig(directory) {
+  return JSON.parse(fs.readFileSync(path.join(directory, 'config.json'), 'utf8'));
+}
+
+function runInteractive(root, args, input, extraEnv = {}) {
+  return spawnSync(process.execPath, [cliPath, ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    input,
+    env: {
+      ...process.env,
+      SKILLZ_HOME: path.join(root, '.git', 'skillz-test-home'),
+      ...extraEnv
+    }
+  });
+}
+
+test('init prompts once for agents and points to the reconfiguration command', () => {
+  const root = createRepository();
+  const configDirectory = path.join(root, '.git', 'skillz-test-home');
+  try {
+    const first = runInteractive(root, ['init'], '1, 2, 4\n');
+
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /Which agents do you use\?/);
+    assert.match(first.stdout, /skillz config agents/);
+    assert.deepEqual(readConfig(configDirectory), {
+      configVersion: 1,
+      agents: ['copilot', 'claude', 'opencode']
+    });
+
+    const second = runInteractive(root, ['init'], '');
+    assert.equal(second.status, 0, second.stderr);
+    assert.doesNotMatch(second.stdout, /Enter numbers/);
+    assert.match(second.stdout, /Agents already configured: Copilot, Claude, OpenCode/);
+    assert.match(second.stdout, /skillz config agents/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('init reports a useful error when agent selection receives EOF', () => {
+  const root = createRepository();
+  try {
+    const result = runInteractive(root, ['init'], '');
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /skillz: agent selection requires an answer/);
+    assert.doesNotMatch(result.stderr, /unsettled top-level await/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('config agents replaces the saved multi-selection', () => {
+  const root = createRepository();
+  const configDirectory = path.join(root, '.git', 'skillz-test-home');
+  try {
+    assert.equal(runInteractive(root, ['init'], '1\n').status, 0);
+    run(root, ['changelog']);
+    assert.ok(fs.existsSync(path.join(root, '.github', 'skills', 'changelog', 'SKILL.md')));
+
+    const changed = runInteractive(root, ['config', 'agents'], '3,4,5\n');
+
+    assert.equal(changed.status, 0, changed.stderr);
+    assert.match(changed.stdout, /Configured agents: Codex, OpenCode, Others/);
+    assert.deepEqual(readConfig(configDirectory).agents, ['codex', 'opencode', 'others']);
+
+    run(root, ['update']);
+    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md')));
+    assert.ok(!fs.existsSync(path.join(root, '.github', 'skills', 'changelog')));
+    assert.deepEqual(readLock(root).skills.changelog.paths, ['.agents/skills/changelog']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('configured agents install into every distinct local and global path', () => {
+  const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const configDirectory = path.join(fakeHome, '.skillz');
+  const env = { HOME: fakeHome, SKILLZ_HOME: configDirectory };
+  try {
+    assert.equal(runInteractive(root, ['init'], '1,2,3,4\n', env).status, 0);
+    run(root, ['one-shot'], env);
+
+    for (const directory of ['.github', '.claude', '.agents']) {
+      assert.ok(fs.existsSync(path.join(root, directory, 'skills', 'one-shot', 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(root, directory, 'skills', 'skillz', 'SKILL.md')));
+    }
+    assert.deepEqual(readLock(root).skills['one-shot'].paths, [
+      '.agents/skills/one-shot',
+      '.claude/skills/one-shot',
+      '.github/skills/one-shot'
+    ]);
+
+    run(root, ['one-shot', '--global'], env);
+    for (const directory of ['.copilot', '.claude', '.agents']) {
+      assert.ok(fs.existsSync(path.join(fakeHome, directory, 'skills', 'one-shot', 'SKILL.md')));
+    }
+
+    run(root, ['uninstall', 'one-shot', '--global'], env);
+    for (const directory of ['.copilot', '.claude', '.agents']) {
+      assert.ok(!fs.existsSync(path.join(fakeHome, directory, 'skills', 'one-shot')));
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('deduplicates symlinked destinations without deleting the managed copy', () => {
+  const root = createRepository();
+  try {
+    fs.mkdirSync(path.join(root, '.claude'));
+    fs.symlinkSync('.claude', path.join(root, '.agents'));
+    assert.equal(runInteractive(root, ['init'], '2,3\n').status, 0);
+    run(root, ['changelog']);
+
+    assert.deepEqual(readLock(root).skills.changelog.paths, ['.claude/skills/changelog']);
+    assert.equal(runInteractive(root, ['config', 'agents'], '3\n').status, 0);
+    run(root, ['update']);
+
+    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md')));
+    assert.deepEqual(readLock(root).skills.changelog.paths, ['.agents/skills/changelog']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects local agent directories that resolve outside the repository', () => {
+  const root = createRepository();
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-external-'));
+  try {
+    fs.symlinkSync(external, path.join(root, '.agents'));
+    assert.equal(runInteractive(root, ['init'], '3\n').status, 0);
+
+    const install = runInteractive(root, ['changelog'], '');
+
+    assert.equal(install.status, 1);
+    assert.match(install.stderr, /agent skill directory resolves outside the project/);
+    assert.ok(!fs.existsSync(path.join(external, 'skills')));
+    assert.ok(!fs.existsSync(path.join(root, '.skillz-lock')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(external, { recursive: true, force: true });
+  }
+});
+
+test('reconfiguration does not overwrite an unmanaged destination', () => {
+  const root = createRepository();
+  try {
+    assert.equal(runInteractive(root, ['init'], '1\n').status, 0);
+    run(root, ['changelog']);
+    const unmanagedManifest = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
+    fs.mkdirSync(path.dirname(unmanagedManifest), { recursive: true });
+    fs.writeFileSync(unmanagedManifest, 'unmanaged');
+    assert.equal(runInteractive(root, ['config', 'agents'], '3\n').status, 0);
+
+    const update = runInteractive(root, ['update'], '');
+
+    assert.equal(update.status, 1);
+    assert.match(update.stderr, /exists and is not managed/);
+    assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
+    assert.ok(fs.existsSync(path.join(root, '.github', 'skills', 'changelog', 'SKILL.md')));
+    assert.deepEqual(readLock(root).skills.changelog.paths, ['.github/skills/changelog']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('installs into .agents first and records only managed skills', () => {
   const root = createRepository();
   try {
@@ -77,7 +248,7 @@ test('falls back to .github, then .codex, then creates .agents', async (t) => {
         const expected = path.join(root, expectedDirectory, 'skills');
         assert.ok(fs.existsSync(path.join(expected, 'changelog', 'SKILL.md')));
         assert.ok(fs.existsSync(path.join(expected, 'skillz', 'SKILL.md')));
-        assert.equal(readLock(root).skills.changelog.path, `${expectedDirectory}/skills/changelog`);
+        assert.deepEqual(readLock(root).skills.changelog.paths, [`${expectedDirectory}/skills/changelog`]);
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
@@ -97,6 +268,34 @@ test('accepts exact versions and rejects unavailable versions', () => {
     });
     assert.equal(mismatch.status, 1);
     assert.match(mismatch.stderr, /is unavailable/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('normalizes version 1 lock entries when rewriting the lockfile', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    const current = readLock(root);
+    const legacy = {
+      lockfileVersion: 1,
+      registry: 'local',
+      skills: Object.fromEntries(Object.entries(current.skills).map(([name, entry]) => [name, {
+        version: entry.version,
+        author: entry.author,
+        path: entry.paths[0]
+      }]))
+    };
+    fs.writeFileSync(path.join(root, '.skillz-lock'), `${JSON.stringify(legacy, null, 2)}\n`);
+
+    run(root, ['update', 'changelog']);
+
+    const normalized = readLock(root);
+    assert.equal(normalized.lockfileVersion, 2);
+    assert.deepEqual(normalized.skills.changelog.paths, ['.agents/skills/changelog']);
+    assert.deepEqual(normalized.skills.skillz.paths, ['.agents/skills/skillz']);
+    assert.ok(!('path' in normalized.skills.skillz));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

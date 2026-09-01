@@ -10,6 +10,15 @@ metadata:
 
 Use the `skillz` CLI to manage skills in this repository. The project-root `.skillz-lock` is the source of truth for which skill directories are managed by skillz; directories absent from the lock belong to the project or another installer.
 
+## Configure agents
+
+```bash
+skillz init
+skillz config agents
+```
+
+The first `skillz init` prompts for one or more agents and stores the system-wide selection in `~/.skillz/config.json`. `skillz config agents` replaces that selection. Copilot uses `.github/skills` locally and `~/.copilot/skills` globally; Claude uses `.claude/skills` in both scopes; Codex, OpenCode, and Others use `.agents/skills` in both scopes. Shared paths are deduplicated.
+
 ## Install a skill
 
 Run commands from anywhere inside the repository:
@@ -21,7 +30,7 @@ skillz i <name>
 skillz add <name>
 ```
 
-The CLI finds the project's agent directory, installs the full skill package under its `skills/` subdirectory, refreshes every skill already listed in `.skillz-lock`, and updates the lockfile. It prefers an existing `.agents`, then `.github`, then `.codex`, and creates `.agents` at the Git root when none exists. Local installs are recorded in `~/.skillz/repositories.json`; `.skillz-lock` and its managed skill paths are added to the repository's Git `info/exclude`.
+The CLI installs the full skill package into every configured project path, refreshes every skill already listed in `.skillz-lock`, and updates the lockfile. Changing the configured agents migrates managed local copies on the next install or update. Local installs are recorded in `~/.skillz/repositories.json`; `.skillz-lock` and its managed skill paths are added to the repository's Git `info/exclude`.
 
 To require the exact version currently available from the local registry:
 
@@ -32,7 +41,7 @@ skillz install <name> --version <version>
 skillz <name> --global
 ```
 
-`--global` (or `-g`) installs into `~/.agents/skills` without a project lockfile. The local registry contains one current version per skill. `--version` (or `-v`) is an exact compatibility check; do not claim that an unavailable historical version can be resolved.
+`--global` (or `-g`) installs into every configured system skill path without a project lockfile. Global copies are not migrated when the agent setting changes, so remove unwanted global skills before reconfiguration. The local registry contains one current version per skill. `--version` (or `-v`) is an exact compatibility check; do not claim that an unavailable historical version can be resolved.
 
 ## Update managed skills
 
@@ -66,7 +75,7 @@ skillz rm <name>
 skillz uninstall <name> --global
 ```
 
-Local uninstall removes the named directory only when it is listed in `.skillz-lock`, then removes its lock entry. It must leave unlisted directories alone. Later updates honor the remaining lock entries and do not restore an uninstalled skill. Use `--global` to explicitly remove the same name from `~/.agents/skills`; global installs have no lockfile.
+Local uninstall removes every managed copy of the named directory only when it is listed in `.skillz-lock`, then removes its lock entry. It must leave unlisted directories alone. Later updates honor the remaining lock entries and do not restore an uninstalled skill. Use `--global` to explicitly remove the same name from the configured system paths; global installs have no lockfile.
 
 ## Inspect the registry and CLI
 
@@ -87,5 +96,5 @@ skillz -h
 - Do not remove or overwrite unlisted skill directories.
 - Do not hand-edit installed copies when the registry source should change.
 - Do not add lock-managed skill directories or `.skillz-lock` to Git; they are locally excluded dependencies.
-- Global installation with `skillz <name> --global` writes to `~/.agents/skills` and is intentionally not tracked by a project lockfile.
+- Global installation with `skillz <name> --global` writes to the configured system paths and is intentionally not tracked by a project lockfile.
 - Use `skillz list` to inspect available local-registry names, versions, and authors.
