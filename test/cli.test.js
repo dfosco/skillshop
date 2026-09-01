@@ -107,6 +107,33 @@ test('updates every locked skill without adopting unlisted directories', () => {
   }
 });
 
+test('install refreshes every locked skill before adding the requested skill', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    run(root, ['one-shot']);
+    const changelogManifest = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
+    const skillzManifest = path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md');
+    fs.writeFileSync(changelogManifest, 'locally modified');
+    fs.writeFileSync(skillzManifest, 'locally modified');
+
+    run(root, ['ship']);
+
+    assert.equal(
+      fs.readFileSync(changelogManifest, 'utf8'),
+      fs.readFileSync(path.join(repositoryRoot, 'changelog', 'SKILL.md'), 'utf8')
+    );
+    assert.equal(
+      fs.readFileSync(skillzManifest, 'utf8'),
+      fs.readFileSync(path.join(repositoryRoot, 'skillz', 'SKILL.md'), 'utf8')
+    );
+    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'ship', 'SKILL.md')));
+    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'one-shot', 'ship', 'skillz']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('uninstalls only a named locked skill and updates the lockfile', () => {
   const root = createRepository();
   try {

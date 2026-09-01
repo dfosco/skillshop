@@ -241,26 +241,24 @@ function installLocal(name, requestedVersion, cwd) {
   const root = findLockRoot(cwd) ?? projectRoot(cwd);
   const lock = readLock(root);
   const agentDir = inferredAgentDir(root, lock, cwd);
-  const requestedTarget = lock.skills[name]
-    ? lockedTarget(root, name, lock.skills[name])
-    : path.join(agentDir, 'skills', name);
-  const skillzTarget = lock.skills.skillz
-    ? lockedTarget(root, 'skillz', lock.skills.skillz)
-    : path.join(agentDir, 'skills', 'skillz');
-
-  const requestedMetadata = skillMetadata(name);
+  const names = [...new Set([...Object.keys(lock.skills), name, 'skillz'])].sort();
+  const installs = names.map((skillName) => {
+    const metadata = skillMetadata(skillName);
+    const targetDir = lock.skills[skillName]
+      ? lockedTarget(root, skillName, lock.skills[skillName])
+      : path.join(agentDir, 'skills', skillName);
+    return { metadata, targetDir };
+  });
+  const requestedMetadata = installs.find(({ metadata }) => metadata.name === name).metadata;
   if (requestedVersion && requestedVersion !== requestedMetadata.version) {
     throw new CliError(
       `${name}@${requestedVersion} is unavailable; local registry provides ${name}@${requestedMetadata.version}`
     );
   }
-  skillMetadata('skillz');
 
-  const installs = name === 'skillz'
-    ? [installAt(name, requestedVersion, requestedTarget)]
-    : [installAt(name, requestedVersion, requestedTarget), installAt('skillz', null, skillzTarget)];
-
-  for (const result of installs) {
+  for (const { metadata, targetDir } of installs) {
+    const version = metadata.name === name ? requestedVersion : null;
+    const result = installAt(metadata.name, version, targetDir);
     lock.skills[result.name] = lockEntry(root, result);
     console.log(
       `${result.updating ? 'Updated' : 'Installed'} ${result.name}@${result.version} at ${result.targetDir}`

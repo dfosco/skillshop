@@ -20,7 +20,7 @@ skillz install <name>
 skillz i <name>
 ```
 
-The CLI finds the project's agent directory, installs the full skill package under its `skills/` subdirectory, and updates `.skillz-lock`. It prefers an existing `.agents`, then `.github`, then `.codex`, and creates `.agents` at the Git root when none exists.
+The CLI finds the project's agent directory, installs the full skill package under its `skills/` subdirectory, refreshes every skill already listed in `.skillz-lock`, and updates the lockfile. It prefers an existing `.agents`, then `.github`, then `.codex`, and creates `.agents` at the Git root when none exists.
 
 To require the exact version currently available from the local registry:
 

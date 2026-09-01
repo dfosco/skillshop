@@ -44,7 +44,7 @@ The CLI installs into the first existing agent directory in this order:
 2. `.github`
 3. `.codex`
 
-If none exists, it creates `.agents` at the Git repository root. Each local install also adds the `skillz` guidance skill and writes exact versions, authors, and install paths to `.skillz-lock`.
+If none exists, it creates `.agents` at the Git repository root. Each local install also adds the `skillz` guidance skill, refreshes every skill already listed in `.skillz-lock`, and writes exact versions, authors, and install paths back to the lockfile.
 
 Update every managed skill, or one named skill, from the bundled registry:
 
