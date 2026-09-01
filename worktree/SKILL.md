@@ -3,7 +3,7 @@ name: worktree
 description: Creates an isolated Git worktree for a new or existing branch. Use when asked to create a worktree, new worktree, or worktree for a branch.
 metadata:
   author: Daniel Fosco
-  version: "2026.8.30"
+  version: "2026.9.1"
 ---
 
 # Worktree Skill
@@ -12,7 +12,7 @@ metadata:
 
 ## What This Does
 
-Creates a Git worktree for a branch without assuming a repository-specific directory, package manager, install command, or development server.
+Creates a Git worktree for a branch under the repository's `.worktrees/` directory without assuming a package manager, install command, or development server.
 
 ## How to Execute
 
@@ -26,9 +26,9 @@ git worktree list --porcelain
 git branch --all --list
 ```
 
-Read repository guidance such as `AGENTS.md`, `CONTRIBUTING.md`, and documented development commands. Use a documented worktree parent directory when one exists. Otherwise default to a visible `worktrees/` directory beside the main worktree.
+Read repository guidance such as `AGENTS.md`, `CONTRIBUTING.md`, and documented development commands. Place every new worktree at `<main-worktree-root>/.worktrees/<branch-name>`, sanitizing only characters that cannot be used safely in a directory name.
 
-Do not assume `.worktrees/`, `worktrees/`, or any other convention without checking first. Ensure the selected location is ignored by Git before installing dependencies or generating files inside it.
+Before creating the worktree, inspect `<main-worktree-root>/.gitignore`. Add the root-relative entry `/.worktrees/` if `.worktrees/` is not already ignored by an equivalent rule, preserving all existing entries. Verify it with `git check-ignore -q .worktrees/`. Create `.worktrees/` only after confirming the main worktree root and the ignore rule.
 
 ### 2. Resolve the branch
 
@@ -63,7 +63,8 @@ Report the absolute worktree path, checked-out branch, base ref for a new branch
 
 ## Rules
 
-- Never nest the new worktree inside the current worktree unless the repository explicitly documents that layout.
+- Always place new worktrees under `<main-worktree-root>/.worktrees/`; do not use a sibling or global worktree directory.
+- Ensure `/.worktrees/` is covered by the main worktree's root `.gitignore` before creating a worktree.
 - Never overwrite an existing directory or reuse a path owned by another worktree.
 - If the target worktree already exists, report it and ask before performing additional setup there.
 - Preserve uncommitted changes in every existing worktree.
