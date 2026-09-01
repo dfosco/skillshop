@@ -324,6 +324,7 @@ test('every listed registry skill has author and version metadata', () => {
     'change-review',
     'changelog',
     'clips',
+    'code-buddy',
     'design-system-catalog',
     'interface-craft',
     'loopz',
