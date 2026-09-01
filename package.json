@@ -1,6 +1,6 @@
 {
   "name": "skillz",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Manage bundled agent skills in the current project",
   "type": "module",
   "bin": {

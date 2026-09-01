@@ -3,11 +3,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 const lockFileName = '.skillz-lock';
+const registryFileName = 'repositories.json';
+const excludeBlockStart = '# >>> skillz managed dependencies >>>';
+const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
 
 class CliError extends Error {}
 
@@ -74,12 +78,15 @@ function printHelp() {
   skillz install <name> [--version <version>] [--global]
   skillz uninstall <name> [--global]
   skillz update [name]
+  skillz update --push
+  skillz migrate [root ...]
   skillz list
 
 Install, uninstall, and update skills from the local registry.
 
 Options:
   -g, --global             Use ~/.agents/skills without a lockfile
+      --push               Update every registered repository
   -v, --version <version>  Require an exact skill version
   -h, --help               Show this help
 
@@ -100,7 +107,7 @@ function projectRoot(startDir) {
     if (fs.existsSync(path.join(current, '.git'))) return current;
 
     const parent = path.dirname(current);
-    if (parent === current) return path.resolve(startDir);
+    if (parent === current) throw new CliError(`${path.resolve(startDir)} is not inside a Git repository`);
     current = parent;
   }
 }
@@ -201,6 +208,138 @@ function writeLock(root, lock) {
   fs.renameSync(temporaryPath, lockPath);
 }
 
+function registryPath() {
+  const directory = process.env.SKILLZ_HOME || path.join(os.homedir(), '.skillz');
+  return path.join(directory, registryFileName);
+}
+
+function readRegistry() {
+  const filePath = registryPath();
+  if (!fs.existsSync(filePath)) return { registryVersion: 1, repositories: [] };
+
+  let registry;
+  try {
+    registry = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    throw new CliError(`cannot parse ${filePath}: ${error.message}`);
+  }
+
+  if (
+    registry?.registryVersion !== 1 ||
+    !Array.isArray(registry.repositories) ||
+    registry.repositories.some((repository) => typeof repository !== 'string' || !path.isAbsolute(repository))
+  ) {
+    throw new CliError(`${filePath} is not a supported skillz repository registry`);
+  }
+
+  return registry;
+}
+
+function canonicalPath(target) {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+function writeRegistry(repositories) {
+  const filePath = registryPath();
+  const stableRegistry = {
+    registryVersion: 1,
+    repositories: [...new Set(repositories.map(canonicalPath))].sort()
+  };
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporaryPath = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(temporaryPath, `${JSON.stringify(stableRegistry, null, 2)}\n`);
+  fs.renameSync(temporaryPath, filePath);
+}
+
+function registerRepository(root) {
+  const registry = readRegistry();
+  writeRegistry([...registry.repositories, root]);
+}
+
+function gitOutput(root, args) {
+  try {
+    return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (error) {
+    const detail = error.stderr?.trim();
+    throw new CliError(detail || `cannot inspect Git repository at ${root}`);
+  }
+}
+
+function managedGitPaths(root, lock) {
+  const gitRoot = canonicalPath(gitOutput(root, ['rev-parse', '--show-toplevel']));
+  const scope = relativePath(gitRoot, canonicalPath(root));
+  const scopedPath = (target) => relativePath(gitRoot, path.join(root, target));
+  const paths = [scopedPath(lockFileName)];
+
+  for (const [name, entry] of Object.entries(lock.skills)) {
+    paths.push(scopedPath(relativePath(root, lockedTarget(root, name, entry))));
+  }
+
+  if (scope.startsWith('../') || path.isAbsolute(scope)) {
+    throw new CliError(`${root} is outside its Git repository`);
+  }
+
+  return { gitRoot, paths: [...new Set(paths)].sort() };
+}
+
+function gitExcludePattern(relative) {
+  const escaped = relative.replaceAll('\\', '\\\\').replace(/([ !#*?\[\]])/g, '\\$1');
+  return `/${escaped}${path.posix.basename(relative) === lockFileName ? '' : '/'}`;
+}
+
+function syncGitExclude(root, lock) {
+  const { paths } = managedGitPaths(root, lock);
+  const excludePathOutput = gitOutput(root, ['rev-parse', '--git-path', 'info/exclude']);
+  const excludePath = path.isAbsolute(excludePathOutput)
+    ? excludePathOutput
+    : path.resolve(root, excludePathOutput);
+  const existing = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf8') : '';
+  const lines = existing.replace(/\r\n/g, '\n').split('\n');
+  const retained = [];
+  let insideBlock = false;
+
+  for (const line of lines) {
+    if (line === excludeBlockStart) {
+      insideBlock = true;
+      continue;
+    }
+    if (line === excludeBlockEnd) {
+      insideBlock = false;
+      continue;
+    }
+    if (!insideBlock) retained.push(line);
+  }
+
+  while (retained.at(-1) === '') retained.pop();
+  const block = [excludeBlockStart, ...paths.map(gitExcludePattern), excludeBlockEnd];
+  const contents = `${[...retained, ...(retained.length ? [''] : []), ...block].join('\n')}\n`;
+  fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+  if (contents !== existing) fs.writeFileSync(excludePath, contents);
+}
+
+function untrackManagedPaths(root, lock) {
+  const { gitRoot, paths } = managedGitPaths(root, lock);
+  try {
+    execFileSync(
+      'git',
+      ['rm', '-r', '--cached', '-f', '--ignore-unmatch', '--', ...paths],
+      { cwd: gitRoot, stdio: 'ignore' }
+    );
+  } catch {
+    throw new CliError(`cannot remove managed skill dependencies from the Git index at ${gitRoot}`);
+  }
+}
+
+function maintainRepository(root, lock, { register = true, untrack = false } = {}) {
+  if (untrack) untrackManagedPaths(root, lock);
+  syncGitExclude(root, lock);
+  if (register) registerRepository(root);
+}
+
 function replaceSkillDirectory(sourceDir, targetDir) {
   const temporaryDir = `${targetDir}.skillz-tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });
@@ -266,6 +405,7 @@ function installLocal(name, requestedVersion, cwd) {
   }
 
   writeLock(root, lock);
+  maintainRepository(root, lock);
   console.log(`Wrote ${path.join(root, lockFileName)}`);
 }
 
@@ -292,12 +432,13 @@ function uninstallLocal(name, cwd) {
   fs.rmSync(targetDir, { recursive: true, force: true });
   delete lock.skills[name];
   writeLock(root, lock);
+  maintainRepository(root, lock);
 
   console.log(`Uninstalled ${name} from ${targetDir}`);
   console.log(`Updated ${path.join(root, lockFileName)}`);
 }
 
-function updateLocal(requestedName, cwd) {
+function updateLocal(requestedName, cwd, options = {}) {
   const root = findLockRoot(cwd);
   if (!root) throw new CliError(`no ${lockFileName} found in this project`);
 
@@ -324,7 +465,107 @@ function updateLocal(requestedName, cwd) {
   }
 
   writeLock(root, lock);
+  maintainRepository(root, lock, options);
   console.log(`Updated ${path.join(root, lockFileName)}`);
+}
+
+function updateAllRepositories() {
+  const registry = readRegistry();
+  const retained = [];
+  const failures = [];
+
+  for (const root of registry.repositories) {
+    if (!fs.existsSync(path.join(root, lockFileName))) {
+      console.log(`Removed missing repository ${root}`);
+      continue;
+    }
+
+    retained.push(root);
+    console.log(`Updating ${root}`);
+    try {
+      updateLocal(null, root, { register: false });
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      failures.push(`${root}: ${error.message}`);
+      console.error(`skillz: ${root}: ${error.message}`);
+    }
+  }
+
+  writeRegistry(retained);
+  if (failures.length) {
+    throw new CliError(`failed to update ${failures.length} registered ${failures.length === 1 ? 'repository' : 'repositories'}`);
+  }
+  console.log(`Updated ${retained.length} registered ${retained.length === 1 ? 'repository' : 'repositories'}`);
+}
+
+const migrationSkipDirectories = new Set([
+  '.git',
+  '.skillz',
+  '.Trash',
+  'Library',
+  'node_modules'
+]);
+
+function discoverLockRoots(startPath, roots) {
+  let stat;
+  try {
+    stat = fs.statSync(startPath);
+  } catch {
+    return;
+  }
+
+  if (stat.isFile()) {
+    if (path.basename(startPath) === lockFileName) roots.add(canonicalPath(path.dirname(startPath)));
+    return;
+  }
+  if (!stat.isDirectory()) return;
+
+  if (fs.existsSync(path.join(startPath, lockFileName))) roots.add(canonicalPath(startPath));
+
+  let entries;
+  try {
+    entries = fs.readdirSync(startPath, { withFileTypes: true });
+  } catch {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || migrationSkipDirectories.has(entry.name)) continue;
+    discoverLockRoots(path.join(startPath, entry.name), roots);
+  }
+}
+
+function migrateRepositories(requestedRoots, cwd) {
+  const registry = readRegistry();
+  const roots = new Set(registry.repositories);
+  const searchRoots = requestedRoots.length
+    ? requestedRoots.map((root) => path.resolve(cwd, root))
+    : [os.homedir()];
+
+  for (const searchRoot of searchRoots) discoverLockRoots(searchRoot, roots);
+
+  const migrated = [];
+  const failures = [];
+  for (const root of [...roots].sort()) {
+    if (!fs.existsSync(path.join(root, lockFileName))) continue;
+
+    try {
+      const lock = readLock(root);
+      maintainRepository(root, lock, { register: false, untrack: true });
+      migrated.push(root);
+      console.log(`Migrated ${root}`);
+    } catch (error) {
+      if (!(error instanceof CliError)) throw error;
+      failures.push(`${root}: ${error.message}`);
+      console.error(`skillz: ${root}: ${error.message}`);
+    }
+  }
+
+  writeRegistry(migrated);
+  if (failures.length) {
+    throw new CliError(`failed to migrate ${failures.length} ${failures.length === 1 ? 'repository' : 'repositories'}`);
+  }
+  console.log(`Migrated ${migrated.length} ${migrated.length === 1 ? 'repository' : 'repositories'}`);
 }
 
 function parseSkillSpec(spec, requestedVersion) {
@@ -343,12 +584,15 @@ function parseSkillSpec(spec, requestedVersion) {
 function parseArgs(argv) {
   const positional = [];
   let globalInstall = false;
+  let pushUpdate = false;
   let requestedVersion = null;
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--global' || argument === '-g') {
       globalInstall = true;
+    } else if (argument === '--push') {
+      pushUpdate = true;
     } else if (argument === '--version' || argument === '-v') {
       requestedVersion = argv[index + 1];
       if (!requestedVersion) throw new CliError(`${argument} requires a version`);
@@ -363,7 +607,7 @@ function parseArgs(argv) {
     }
   }
 
-  return { positional, globalInstall, requestedVersion };
+  return { positional, globalInstall, pushUpdate, requestedVersion };
 }
 
 function listSkills() {
@@ -383,11 +627,11 @@ function main(argv) {
     return;
   }
 
-  const { positional, globalInstall, requestedVersion } = parseArgs(argv);
+  const { positional, globalInstall, pushUpdate, requestedVersion } = parseArgs(argv);
   const command = positional[0];
 
   if (command === 'list' || command === 'ls') {
-    if (positional.length !== 1 || requestedVersion || globalInstall) {
+    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate) {
       throw new CliError('list does not accept skill or install options');
     }
     listSkills();
@@ -398,13 +642,26 @@ function main(argv) {
     if (globalInstall) throw new CliError('global updates are not tracked; reinstall the global skill by name');
     if (requestedVersion) throw new CliError('update uses the current registry versions and does not accept --version');
     if (positional.length > 2) throw new CliError('update accepts at most one locked skill name');
-    updateLocal(positional[1] ?? null, process.cwd());
+    if (pushUpdate && positional.length !== 1) {
+      throw new CliError('push update does not accept a skill name');
+    }
+    if (pushUpdate) updateAllRepositories();
+    else updateLocal(positional[1] ?? null, process.cwd());
+    return;
+  }
+
+  if (command === 'migrate') {
+    if (requestedVersion || globalInstall || pushUpdate) {
+      throw new CliError('migrate does not accept install or update options');
+    }
+    migrateRepositories(positional.slice(1), process.cwd());
     return;
   }
 
   const uninstallAliases = new Set(['uninstall', 'remove', 'rm']);
   if (uninstallAliases.has(command)) {
     if (requestedVersion) throw new CliError('uninstall does not accept --version');
+    if (pushUpdate) throw new CliError('--push is only valid with update');
     if (positional.length !== 2) throw new CliError('uninstall expects exactly one skill name');
 
     const name = positional[1];
@@ -420,6 +677,7 @@ function main(argv) {
   if (!spec || positional.length !== expectedLength) {
     throw new CliError('expected exactly one skill name');
   }
+  if (pushUpdate) throw new CliError('--push is only valid with update');
 
   const { name, version } = parseSkillSpec(spec, requestedVersion);
   validateSkillName(name);

@@ -15,15 +15,24 @@ function createRepository() {
   return root;
 }
 
-function run(root, args) {
+function run(root, args, extraEnv = {}) {
   return execFileSync(process.execPath, [cliPath, ...args], {
     cwd: root,
-    encoding: 'utf8'
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      SKILLZ_HOME: path.join(root, '.git', 'skillz-test-home'),
+      ...extraEnv
+    }
   });
 }
 
 function readLock(root) {
   return JSON.parse(fs.readFileSync(path.join(root, '.skillz-lock'), 'utf8'));
+}
+
+function readRegistry(directory) {
+  return JSON.parse(fs.readFileSync(path.join(directory, 'repositories.json'), 'utf8'));
 }
 
 test('installs into .agents first and records only managed skills', () => {
@@ -39,6 +48,15 @@ test('installs into .agents first and records only managed skills', () => {
     assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'one-shot', 'SKILL.md')));
     assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md')));
     assert.deepEqual(Object.keys(readLock(root).skills), ['one-shot', 'skillz']);
+    assert.deepEqual(
+      readRegistry(path.join(root, '.git', 'skillz-test-home')).repositories,
+      [fs.realpathSync(root)]
+    );
+
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillz-lock'], { cwd: root }).status, 0);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/one-shot/SKILL.md'], { cwd: root }).status, 0);
+    const manualIgnored = spawnSync('git', ['check-ignore', '-q', '.agents/skills/manual/SKILL.md'], { cwd: root });
+    assert.equal(manualIgnored.status, 1);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -148,6 +166,8 @@ test('uninstalls only a named locked skill and updates the lockfile', () => {
     assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'changelog')));
     assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
     assert.deepEqual(Object.keys(readLock(root).skills), ['skillz']);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/changelog'], { cwd: root }).status, 1);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/skillz/SKILL.md'], { cwd: root }).status, 0);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -211,6 +231,89 @@ test('installs and uninstalls a global skill without creating a lockfile', () =>
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('pushes updates to every centrally registered repository and prunes missing repositories', () => {
+  const firstRoot = createRepository();
+  const secondRoot = createRepository();
+  const registryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-registry-'));
+  const env = { SKILLZ_HOME: registryDirectory };
+  try {
+    run(firstRoot, ['changelog'], env);
+    run(secondRoot, ['one-shot'], env);
+    const firstManifest = path.join(firstRoot, '.agents', 'skills', 'changelog', 'SKILL.md');
+    const secondManifest = path.join(secondRoot, '.agents', 'skills', 'one-shot', 'SKILL.md');
+    fs.writeFileSync(firstManifest, 'locally modified');
+    fs.writeFileSync(secondManifest, 'locally modified');
+
+    run(firstRoot, ['update', '--push'], env);
+
+    assert.equal(
+      fs.readFileSync(firstManifest, 'utf8'),
+      fs.readFileSync(path.join(repositoryRoot, 'changelog', 'SKILL.md'), 'utf8')
+    );
+    assert.equal(
+      fs.readFileSync(secondManifest, 'utf8'),
+      fs.readFileSync(path.join(repositoryRoot, 'one-shot', 'SKILL.md'), 'utf8')
+    );
+    assert.deepEqual(
+      readRegistry(registryDirectory).repositories,
+      [fs.realpathSync(firstRoot), fs.realpathSync(secondRoot)].sort()
+    );
+
+    fs.rmSync(secondRoot, { recursive: true, force: true });
+    run(firstRoot, ['update', '--push'], env);
+    assert.deepEqual(readRegistry(registryDirectory).repositories, [fs.realpathSync(firstRoot)]);
+
+    const globalUpdate = spawnSync(process.execPath, [cliPath, 'update', '--global'], {
+      cwd: firstRoot,
+      encoding: 'utf8',
+      env: { ...process.env, SKILLZ_HOME: registryDirectory }
+    });
+    assert.equal(globalUpdate.status, 1);
+    assert.match(globalUpdate.stderr, /global updates are not tracked/);
+  } finally {
+    fs.rmSync(firstRoot, { recursive: true, force: true });
+    fs.rmSync(secondRoot, { recursive: true, force: true });
+    fs.rmSync(registryDirectory, { recursive: true, force: true });
+  }
+});
+
+test('migrates existing lockfile repositories, excludes dependencies, and untracks them', () => {
+  const searchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-migrate-'));
+  const firstRoot = path.join(searchRoot, 'first');
+  const secondRoot = path.join(searchRoot, 'second');
+  const oldRegistry = path.join(searchRoot, 'old-registry');
+  const registryDirectory = path.join(searchRoot, 'registry');
+  fs.mkdirSync(firstRoot);
+  fs.mkdirSync(secondRoot);
+  execFileSync('git', ['init', '-q'], { cwd: firstRoot });
+  execFileSync('git', ['init', '-q'], { cwd: secondRoot });
+
+  try {
+    run(firstRoot, ['changelog'], { SKILLZ_HOME: oldRegistry });
+    run(secondRoot, ['one-shot'], { SKILLZ_HOME: oldRegistry });
+
+    for (const root of [firstRoot, secondRoot]) {
+      execFileSync('git', ['add', '-f', '.skillz-lock', '.agents/skills'], { cwd: root });
+      fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '');
+    }
+
+    run(firstRoot, ['migrate', searchRoot], { SKILLZ_HOME: registryDirectory });
+
+    assert.deepEqual(
+      readRegistry(registryDirectory).repositories,
+      [fs.realpathSync(firstRoot), fs.realpathSync(secondRoot)].sort()
+    );
+    for (const root of [firstRoot, secondRoot]) {
+      assert.equal(execFileSync('git', ['ls-files', '.skillz-lock', '.agents/skills'], { cwd: root, encoding: 'utf8' }), '');
+      assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillz-lock'], { cwd: root }).status, 0);
+      assert.ok(fs.existsSync(path.join(root, '.skillz-lock')));
+      assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md')));
+    }
+  } finally {
+    fs.rmSync(searchRoot, { recursive: true, force: true });
   }
 });
 

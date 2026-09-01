@@ -2,6 +2,8 @@
 
 `skillz` is a local registry and CLI for installing reusable agent skills into a project. It tracks the skills it manages in `.skillz-lock` without adopting or overwriting unrelated skill directories.
 
+Project skill installations are dependencies, not repository source. The CLI adds `.skillz-lock` and only the managed skill directories to a marked block in the repository's local Git `info/exclude`; it does not modify the project's tracked `.gitignore` or hide unrelated skills.
+
 ## Requirements
 
 - Node.js 18 or later
@@ -46,6 +48,8 @@ The CLI installs into the first existing agent directory in this order:
 
 If none exists, it creates `.agents` at the Git repository root. Each local install also adds the `skillz` guidance skill, refreshes every skill already listed in `.skillz-lock`, and writes exact versions, authors, and install paths back to the lockfile.
 
+Every project-local install is registered by absolute path in `~/.skillz/repositories.json`. This central registry drives cross-repository updates; exact installation details remain in each project's `.skillz-lock`.
+
 Update every managed skill, or one named skill, from the bundled registry:
 
 ```bash
@@ -54,6 +58,25 @@ skillz update one-shot
 ```
 
 Updates replace managed skill directories. Make changes in this registry rather than editing installed copies. Directories absent from `.skillz-lock` are left alone.
+
+Update every registered repository:
+
+```bash
+skillz update --push
+```
+
+A push update continues through the central registry, updates each repository from its lockfile, and removes registry entries whose lockfile no longer exists. Explicitly global skills in `~/.agents/skills` are separate and are not currently tracked for updates.
+
+## Migrate existing installations
+
+Discover existing `.skillz-lock` repositories, register them centrally, and apply their local Git exclusions:
+
+```bash
+skillz migrate
+skillz migrate ~/workspace ~/src
+```
+
+With no roots, migration scans the home directory. Explicit roots constrain discovery while still reconciling repositories already in the central registry. Migration removes `.skillz-lock` and lock-managed skill paths from each Git index with `git rm --cached`; files remain in the working tree. For dependencies that were already committed, this intentionally leaves staged deletions to commit in each affected repository.
 
 Uninstall one managed skill:
 
@@ -71,7 +94,7 @@ To install a skill globally without creating a project lockfile:
 skillz one-shot --global
 ```
 
-Global skills are written to `~/.agents/skills` and are not tracked or updated by `skillz update`.
+Global skills are written to `~/.agents/skills` and are not tracked or updated by project or cross-repository updates.
 Remove one explicitly with `skillz uninstall one-shot --global`.
 
 ## Version behavior
