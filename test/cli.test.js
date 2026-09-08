@@ -525,6 +525,7 @@ test('every listed registry skill has author and version metadata', () => {
     'clips',
     'code-buddy',
     'design-system-catalog',
+    'flare',
     'interface-craft',
     'loopz',
     'one-shot',
