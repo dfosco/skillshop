@@ -7,6 +7,7 @@
     "skillz": "./src/cli.js"
   },
   "files": [
+    "AGENTS.md",
     "src/",
     "architecture-scanner/",
     "change-review/",
