@@ -3,7 +3,7 @@ name: worklog
 description: Generate hierarchical work journals from retained local Copilot activity, or retrieve saved journal entries. Use for requests to create or regenerate worksessions, workdays, or workweeks for a session, date, or date range, and to show previously saved work.
 metadata:
   author: Daniel Fosco
-  version: "2026.9.23.3"
+  version: "2026.9.23.4"
 ---
 
 # Worklog
@@ -108,6 +108,19 @@ worklog show WORKSESSION_ID --json
 ```
 
 If nothing matches, say: “No saved summaries matched this request.”
+
+## Automation
+
+When the user asks to create, copy, or configure the Worklog automation prompt,
+run:
+
+```text
+worklog automation --json
+```
+
+This copies the packaged `AUTOMATION.md` prompt to the user's clipboard. Tell
+the user to paste it into the GitHub Copilot App automation prompt. Do not add a
+frequency or schedule to the prompt; trigger timing is configured in the app.
 
 ## Safety and recovery
 
