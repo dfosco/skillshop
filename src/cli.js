@@ -15,6 +15,12 @@ const registryFileName = 'repositories.json';
 const configFileName = 'config.json';
 const excludeBlockStart = '# >>> skillz managed dependencies >>>';
 const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
+const agentsSourcePath = path.join(packageRoot, 'agents-content', 'AGENTS.md');
+const agentsMarker = `<!-- skillz agents: AGENTS.md@${packageJson.version} -->`;
+const globalAgentsTargets = {
+  codex: path.join('.codex', 'AGENTS.md'),
+  copilot: path.join('.copilot', 'copilot-instructions.md')
+};
 const agentOptions = [
   { id: 'copilot', label: 'Copilot', local: '.github/skills', global: '.copilot/skills' },
   { id: 'claude', label: 'Claude', local: '.claude/skills', global: '.claude/skills' },
@@ -86,6 +92,7 @@ function printHelp() {
   console.log(`Usage:
   skillz init
   skillz config agents
+  skillz agents [--global] [--codex] [--copilot]
   skillz <name> [--version <version>] [--global]
   skillz install <name> [--version <version>] [--global]
   skillz uninstall <name> [--global]
@@ -98,6 +105,8 @@ Install, uninstall, and update skills from the local registry.
 
 Options:
   -g, --global             Use configured system skill directories without a lockfile
+      --codex              Target Codex instructions when installing agents
+      --copilot            Target Copilot instructions when installing agents
       --push               Update every registered repository
   -v, --version <version>  Require an exact skill version
   -h, --help               Show this help
@@ -566,6 +575,38 @@ function installGlobal(name, requestedVersion) {
   }
 }
 
+function appendAgents(targetPath) {
+  const existing = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf8') : '';
+  if (existing.includes(agentsMarker)) {
+    console.log(`Agents instructions already installed at ${targetPath}`);
+    return;
+  }
+
+  const source = fs.readFileSync(agentsSourcePath, 'utf8').trimEnd();
+  const separator = existing
+    ? existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n'
+    : '';
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.appendFileSync(targetPath, `${separator}${source}\n\n${agentsMarker}\n`);
+  console.log(`Installed agents instructions at ${targetPath}`);
+}
+
+function installAgents(cwd, globalInstall, targets) {
+  if (globalInstall) {
+    const selected = targets.length ? targets : Object.keys(globalAgentsTargets);
+    for (const target of selected) appendAgents(path.join(os.homedir(), globalAgentsTargets[target]));
+    return;
+  }
+
+  if (targets.length) throw new CliError('--codex and --copilot require --global');
+  const targetPath = path.join(projectRoot(cwd), 'AGENTS.md');
+  if (!fs.existsSync(targetPath)) {
+    console.log(`No local AGENTS.md found at ${targetPath}`);
+    return;
+  }
+  appendAgents(targetPath);
+}
+
 function installLocal(name, requestedVersion, cwd) {
   const root = findLockRoot(cwd) ?? projectRoot(cwd);
   const lock = readLock(root);
@@ -804,6 +845,7 @@ function parseArgs(argv) {
   const positional = [];
   let globalInstall = false;
   let pushUpdate = false;
+  const agentsTargets = [];
   let requestedVersion = null;
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -812,6 +854,8 @@ function parseArgs(argv) {
       globalInstall = true;
     } else if (argument === '--push') {
       pushUpdate = true;
+    } else if (argument === '--codex' || argument === '--copilot') {
+      agentsTargets.push(argument.slice(2));
     } else if (argument === '--version' || argument === '-v') {
       requestedVersion = argv[index + 1];
       if (!requestedVersion) throw new CliError(`${argument} requires a version`);
@@ -826,7 +870,7 @@ function parseArgs(argv) {
     }
   }
 
-  return { positional, globalInstall, pushUpdate, requestedVersion };
+  return { positional, globalInstall, pushUpdate, requestedVersion, agentsTargets: [...new Set(agentsTargets)] };
 }
 
 function listSkills() {
@@ -846,11 +890,11 @@ async function main(argv) {
     return;
   }
 
-  const { positional, globalInstall, pushUpdate, requestedVersion } = parseArgs(argv);
+  const { positional, globalInstall, pushUpdate, requestedVersion, agentsTargets } = parseArgs(argv);
   const command = positional[0];
 
   if (command === 'init') {
-    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate) {
+    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
       throw new CliError('init does not accept arguments or options');
     }
     await initialize();
@@ -858,7 +902,7 @@ async function main(argv) {
   }
 
   if (command === 'config') {
-    if (positional.length !== 2 || positional[1] !== 'agents' || requestedVersion || globalInstall || pushUpdate) {
+    if (positional.length !== 2 || positional[1] !== 'agents' || requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
       throw new CliError('config expects `agents` and does not accept options');
     }
     await configureAgents();
@@ -866,7 +910,7 @@ async function main(argv) {
   }
 
   if (command === 'list' || command === 'ls') {
-    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate) {
+    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
       throw new CliError('list does not accept skill or install options');
     }
     listSkills();
@@ -874,6 +918,7 @@ async function main(argv) {
   }
 
   if (command === 'update' || command === 'up') {
+    if (agentsTargets.length) throw new CliError('--codex and --copilot are only valid with agents');
     if (globalInstall) throw new CliError('global updates are not tracked; reinstall the global skill by name');
     if (requestedVersion) throw new CliError('update uses the current registry versions and does not accept --version');
     if (positional.length > 2) throw new CliError('update accepts at most one locked skill name');
@@ -886,15 +931,24 @@ async function main(argv) {
   }
 
   if (command === 'migrate') {
-    if (requestedVersion || globalInstall || pushUpdate) {
+    if (requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
       throw new CliError('migrate does not accept install or update options');
     }
     migrateRepositories(positional.slice(1), process.cwd());
     return;
   }
 
+  if (command === 'agents') {
+    if (positional.length !== 1 || requestedVersion || pushUpdate) {
+      throw new CliError('agents does not accept skill or update options');
+    }
+    installAgents(process.cwd(), globalInstall, agentsTargets);
+    return;
+  }
+
   const uninstallAliases = new Set(['uninstall', 'remove', 'rm']);
   if (uninstallAliases.has(command)) {
+    if (agentsTargets.length) throw new CliError('--codex and --copilot are only valid with agents');
     if (requestedVersion) throw new CliError('uninstall does not accept --version');
     if (pushUpdate) throw new CliError('--push is only valid with update');
     if (positional.length !== 2) throw new CliError('uninstall expects exactly one skill name');
@@ -907,6 +961,7 @@ async function main(argv) {
   }
 
   const installAliases = new Set(['install', 'i', 'add']);
+  if (agentsTargets.length) throw new CliError('--codex and --copilot are only valid with agents');
   const spec = installAliases.has(command) ? positional[1] : command;
   const expectedLength = installAliases.has(command) ? 2 : 1;
   if (!spec || positional.length !== expectedLength) {

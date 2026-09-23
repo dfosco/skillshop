@@ -109,6 +109,24 @@ skillz one-shot --global
 Global skills are written to every distinct system path selected by `skillz init` and are not tracked or updated by project or cross-repository updates.
 Remove one explicitly with `skillz uninstall one-shot --global`. Because global copies are untracked, change the configured agents only after removing any global skills that should not remain in the old paths.
 
+## Agent instructions
+
+Append this package's bundled `agents-content/AGENTS.md` guidance to an existing repository-root `AGENTS.md`:
+
+```bash
+skillz agents
+```
+
+Append it to both supported global instruction files, or select one target:
+
+```bash
+skillz agents --global
+skillz agents --global --codex
+skillz agents --global --copilot
+```
+
+Global targets are `~/.codex/AGENTS.md` and `~/.copilot/copilot-instructions.md`. Existing content is retained; skillz appends the guidance and a versioned installation marker, and does not append it again when that marker is present.
+
 ## Version behavior
 
 The registry contains one current version of each skill. An exact version is a compatibility check, not a request for a historical release: installation fails when the requested version does not match the bundled version.

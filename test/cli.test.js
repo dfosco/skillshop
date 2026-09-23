@@ -146,6 +146,52 @@ test('configured agents install into every distinct local and global path', () =
   }
 });
 
+test('appends agents instructions to existing local and selected global files', () => {
+  const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const defaultHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const env = { HOME: fakeHome };
+  const localTarget = path.join(root, 'AGENTS.md');
+  const codexTarget = path.join(fakeHome, '.codex', 'AGENTS.md');
+  const copilotTarget = path.join(fakeHome, '.copilot', 'copilot-instructions.md');
+  const source = fs.readFileSync(path.join(repositoryRoot, 'agents-content', 'AGENTS.md'), 'utf8').trimEnd();
+  const marker = '<!-- skillz agents: AGENTS.md@0.3.0 -->';
+  try {
+    fs.writeFileSync(localTarget, 'local instructions\n');
+    fs.mkdirSync(path.dirname(codexTarget), { recursive: true });
+    fs.writeFileSync(codexTarget, 'codex instructions\n');
+
+    run(root, ['agents'], env);
+    run(root, ['agents'], env);
+    run(root, ['agents', '--global', '--codex'], env);
+    assert.ok(!fs.existsSync(copilotTarget));
+    run(root, ['agents', '--global', '--copilot'], env);
+    run(root, ['agents', '--global'], { HOME: defaultHome });
+
+    assert.equal(fs.readFileSync(localTarget, 'utf8'), `local instructions\n\n${source}\n\n${marker}\n`);
+    assert.equal(fs.readFileSync(codexTarget, 'utf8'), `codex instructions\n\n${source}\n\n${marker}\n`);
+    assert.equal(fs.readFileSync(copilotTarget, 'utf8'), `${source}\n\n${marker}\n`);
+    assert.equal(fs.readFileSync(path.join(defaultHome, '.codex', 'AGENTS.md'), 'utf8'), `${source}\n\n${marker}\n`);
+    assert.equal(fs.readFileSync(path.join(defaultHome, '.copilot', 'copilot-instructions.md'), 'utf8'), `${source}\n\n${marker}\n`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+    fs.rmSync(defaultHome, { recursive: true, force: true });
+  }
+});
+
+test('does not create a missing local AGENTS.md', () => {
+  const root = createRepository();
+  try {
+    const output = run(root, ['agents']);
+
+    assert.match(output, /No local AGENTS.md found/);
+    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('deduplicates symlinked destinations without deleting the managed copy', () => {
   const root = createRepository();
   try {
@@ -526,6 +572,7 @@ test('every listed registry skill has author and version metadata', () => {
     'code-buddy',
     'design-system-catalog',
     'flare',
+    'install-sigmap',
     'interface-craft',
     'loopz',
     'one-shot',

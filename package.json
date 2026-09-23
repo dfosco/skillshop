@@ -7,6 +7,7 @@
     "skillz": "./src/cli.js"
   },
   "files": [
+    "agents-content/",
     "src/",
     "skills-content/"
   ],
