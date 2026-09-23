@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const skillsContentRoot = path.join(packageRoot, 'skills-content');
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 const lockFileName = '.skillz-lock';
 const registryFileName = 'repositories.json';
@@ -38,7 +39,7 @@ function validateSkillName(name) {
 
 function skillMetadata(name) {
   validateSkillName(name);
-  const sourceDir = path.join(packageRoot, name);
+  const sourceDir = path.join(skillsContentRoot, name);
   const manifestPath = path.join(sourceDir, 'SKILL.md');
 
   if (!fs.existsSync(manifestPath)) {
@@ -74,10 +75,10 @@ function skillMetadata(name) {
 }
 
 function availableSkills() {
-  return fs.readdirSync(packageRoot, { withFileTypes: true })
+  return fs.readdirSync(skillsContentRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
-    .filter((name) => fs.existsSync(path.join(packageRoot, name, 'SKILL.md')))
+    .filter((name) => fs.existsSync(path.join(skillsContentRoot, name, 'SKILL.md')))
     .sort();
 }
 

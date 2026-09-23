@@ -315,7 +315,7 @@ test('updates every locked skill without adopting unlisted directories', () => {
 
     assert.equal(
       fs.readFileSync(installedManifest, 'utf8'),
-      fs.readFileSync(path.join(repositoryRoot, 'changelog', 'SKILL.md'), 'utf8')
+      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'changelog', 'SKILL.md'), 'utf8')
     );
     assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
     assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillz']);
@@ -338,11 +338,11 @@ test('install refreshes every locked skill before adding the requested skill', (
 
     assert.equal(
       fs.readFileSync(changelogManifest, 'utf8'),
-      fs.readFileSync(path.join(repositoryRoot, 'changelog', 'SKILL.md'), 'utf8')
+      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'changelog', 'SKILL.md'), 'utf8')
     );
     assert.equal(
       fs.readFileSync(skillzManifest, 'utf8'),
-      fs.readFileSync(path.join(repositoryRoot, 'skillz', 'SKILL.md'), 'utf8')
+      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'skillz', 'SKILL.md'), 'utf8')
     );
     assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'ship', 'SKILL.md')));
     assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'one-shot', 'ship', 'skillz']);
@@ -450,11 +450,11 @@ test('pushes updates to every centrally registered repository and prunes missing
 
     assert.equal(
       fs.readFileSync(firstManifest, 'utf8'),
-      fs.readFileSync(path.join(repositoryRoot, 'changelog', 'SKILL.md'), 'utf8')
+      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'changelog', 'SKILL.md'), 'utf8')
     );
     assert.equal(
       fs.readFileSync(secondManifest, 'utf8'),
-      fs.readFileSync(path.join(repositoryRoot, 'one-shot', 'SKILL.md'), 'utf8')
+      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'one-shot', 'SKILL.md'), 'utf8')
     );
     assert.deepEqual(
       readRegistry(registryDirectory).repositories,
@@ -534,6 +534,8 @@ test('every listed registry skill has author and version metadata', () => {
     'ship',
     'shots',
     'skillz',
+    'transcript-clean',
+    'transcript-edit',
     'vitest',
     'workleaf',
     'worktree'

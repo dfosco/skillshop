@@ -121,4 +121,4 @@ Run the test suite:
 npm test
 ```
 
-Every registry directory must contain a `SKILL.md` with `metadata.author` and `metadata.version` in its YAML front matter. Add new publishable skill directories to the `files` array in `package.json`.
+Every registry directory under `skills-content/` must contain a `SKILL.md` with `metadata.author` and `metadata.version` in its YAML front matter. The complete `skills-content/` directory is published through the `files` array in `package.json`.

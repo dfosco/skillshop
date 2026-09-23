@@ -8,25 +8,7 @@
   },
   "files": [
     "src/",
-    "architecture-scanner/",
-    "change-review/",
-    "changelog/",
-    "clips/",
-    "code-buddy/",
-    "design-system-catalog/",
-    "flare/",
-    "install-sigmap/",
-    "interface-craft/",
-    "loopz/",
-    "one-shot/",
-    "release/",
-    "shadow-clone/",
-    "ship/",
-    "shots/",
-    "skillz/",
-    "vitest/",
-    "workleaf/",
-    "worktree/"
+    "skills-content/"
   ],
   "scripts": {
     "test": "node --test"

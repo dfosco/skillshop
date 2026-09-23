@@ -1,11 +1,13 @@
 {
-  "lockfileVersion": 1,
+  "lockfileVersion": 2,
   "registry": "local",
   "skills": {
     "skillz": {
       "version": "2026.9.1",
       "author": "Daniel Fosco",
-      "path": ".agents/skills/skillz"
+      "paths": [
+        ".github/skills/skillz"
+      ]
     }
   }
 }
