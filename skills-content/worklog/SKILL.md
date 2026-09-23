@@ -3,7 +3,7 @@ name: worklog
 description: Generate hierarchical work journals from retained local Copilot activity, or retrieve saved journal entries. Use for requests to create or regenerate worksessions, workdays, or workweeks for a session, date, or date range, and to show previously saved work.
 metadata:
   author: Daniel Fosco
-  version: "2026.9.23.2"
+  version: "2026.9.23.3"
 ---
 
 # Worklog
@@ -34,18 +34,19 @@ commands are recovery primitives.
 
 ## Generate
 
-1. Run `worklog config --json`. If `archive_root` is null, ask where the user
-   wants to keep the journal. Suggest the current repository or working
-   directory when it is a meaningful user project; otherwise suggest
-   `~/Documents/worklog`. Then run:
+1. Run `worklog config --json`. A new installation automatically scaffolds
+   `~/Documents/worklog`; `archive_auto_initialized` reports whether that
+   happened during this command. Tell the user where the journal was created.
+   If the user wants another location, run:
 
    ```text
    worklog setup --archive-root USER_PATH --json
    ```
 
-   If `archive_missing` is true, tell the user the configured journal directory
-   was not found and ask for its current location. Point `setup` at that
-   existing directory; do not silently scaffold a second journal.
+   If `archive_missing` is true, STOP before generation. Tell the user the
+   configured journal directory was not found and ask for its current location.
+   Point `setup` at that existing directory; do not silently scaffold a second
+   journal.
 2. Resolve natural-language dates in the configured IANA
    timezone with Python `datetime.now(ZoneInfo(zone)).date()`.
 3. Obtain the exact current Copilot source-session UUID from the host-provided
