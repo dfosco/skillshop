@@ -3,7 +3,7 @@ name: worklog
 description: Generate hierarchical work journals from retained local Copilot activity, or retrieve saved journal entries. Use for requests to create or regenerate worksessions, workdays, or workweeks for a session, date, or date range, and to show previously saved work.
 metadata:
   author: Daniel Fosco
-  version: "2026.9.23.1"
+  version: "2026.9.23.2"
 ---
 
 # Worklog
@@ -20,6 +20,8 @@ raw capture -> worksessions -> workdays -> workweeks -> archive
 ```
 
 - Raw retained events are grouped and summarized into worksessions.
+- Only user and assistant messages are supplied to SDK summarization. Tool
+  calls, tool results, opaque reasoning, and telemetry are excluded.
 - Every calendar day selected by the request gets a workday artifact, including
   days with no matched worksessions.
 - Every ISO week touched by the selected dates gets a workweek artifact.
