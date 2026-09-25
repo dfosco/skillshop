@@ -18,7 +18,7 @@ const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
 const agentsSourcePath = path.join(packageRoot, 'agents-content', 'AGENTS.md');
 const agentsMarker = `<!-- skillz agents: AGENTS.md@${packageJson.version} -->`;
 const globalAgentsTargets = {
-  codex: path.join('.codex', 'AGENTS.md'),
+  codex: path.join('.agents', 'AGENTS.md'),
   copilot: path.join('.copilot', 'copilot-instructions.md')
 };
 const agentOptions = [

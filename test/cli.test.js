@@ -169,7 +169,7 @@ test('appends agents instructions to existing local and selected global files', 
   const defaultHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
   const env = { HOME: fakeHome };
   const localTarget = path.join(root, 'AGENTS.md');
-  const codexTarget = path.join(fakeHome, '.codex', 'AGENTS.md');
+  const codexTarget = path.join(fakeHome, '.agents', 'AGENTS.md');
   const copilotTarget = path.join(fakeHome, '.copilot', 'copilot-instructions.md');
   const source = fs.readFileSync(path.join(repositoryRoot, 'agents-content', 'AGENTS.md'), 'utf8').trimEnd();
   const marker = '<!-- skillz agents: AGENTS.md@0.3.0 -->';
@@ -188,7 +188,7 @@ test('appends agents instructions to existing local and selected global files', 
     assert.equal(fs.readFileSync(localTarget, 'utf8'), `local instructions\n\n${source}\n\n${marker}\n`);
     assert.equal(fs.readFileSync(codexTarget, 'utf8'), `codex instructions\n\n${source}\n\n${marker}\n`);
     assert.equal(fs.readFileSync(copilotTarget, 'utf8'), `${source}\n\n${marker}\n`);
-    assert.equal(fs.readFileSync(path.join(defaultHome, '.codex', 'AGENTS.md'), 'utf8'), `${source}\n\n${marker}\n`);
+    assert.equal(fs.readFileSync(path.join(defaultHome, '.agents', 'AGENTS.md'), 'utf8'), `${source}\n\n${marker}\n`);
     assert.equal(fs.readFileSync(path.join(defaultHome, '.copilot', 'copilot-instructions.md'), 'utf8'), `${source}\n\n${marker}\n`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
