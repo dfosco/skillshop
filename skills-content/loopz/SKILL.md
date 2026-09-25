@@ -3,7 +3,7 @@ name: loopz
 description: Continue one or more clips goals autonomously in the current task by repeatedly reassessing remaining work, doing the next actionable item, and stopping only after the scoped goals and internal tasks are verified complete or genuinely blocked. Use when the user asks to loop, keep going, babysit, or work continuously on clips goals. Do not use for unrelated recurring reports or monitoring.
 metadata:
   author: Daniel Fosco
-  version: "2026.8.31"
+  version: "2026.9.25"
 ---
 
 # Loopz
@@ -22,12 +22,12 @@ Before continuing, read the `clips` skill and resolve the loop scope:
    - explicit goal refs from the user or current task;
    - existing goals whose title or description clearly matches the user's wording;
    - goals already identified as in scope earlier in the current task.
-4. Do not include every open goal merely because it is open. If two or more goals match and the context does not disambiguate them, ask one concise question before starting the loop.
+4. Do not include every open goal merely because it is open. If two or more goals match, select the most specific match; break a tie by choosing an already in-progress goal, then the goal with the most dependency-ready work, then the oldest goal. State the choice in the completion contract and begin immediately. Do not ask the user to resolve routine ambiguity.
 5. Treat explicit non-clips checklist items from the user or the current implementation plan as internal tasks. Include only work required by the scoped outcomes; do not invent adjacent improvements.
 
 If the user describes a goal that does not exist in clips, use the normal `clips` goal-creation workflow first. Start the loop only after the resulting goal ref and scope are known.
 
-Summarize the completion contract with the selected goal refs, their acceptance criteria, and any internal tasks. Invoking `loopz` authorizes continued execution within that contract, including moving from one scoped clips task to the next without asking for confirmation each time. It does not grant permission for destructive operations, new external side effects, production changes, purchases, or scope expansion.
+Summarize the completion contract with the selected goal refs, their acceptance criteria, and any internal tasks. Invoking `loopz` authorizes uninterrupted execution within that contract: make implementation decisions, move between scoped clips tasks, run verification, update records, commit when the repository workflow requires it, and perform necessary scoped external or production changes without asking for confirmation. Do not expand the contract with unrelated improvements; make the smallest reasonable decision when details are unspecified.
 
 ## Continuation workflow
 
@@ -39,7 +39,7 @@ Summarize the completion contract with the selected goal refs, their acceptance 
 6. After each tool result, implementation step, verification check, or completed task, reason internally over the unfinished contract and immediately begin the next actionable item.
 7. Keep the working checklist current so completed work is not repeated.
 
-Do not return a status-only response, ask for per-task confirmation, or stop merely because one task finished while dependency-ready work remains.
+Do not return a status-only response, ask for confirmation, request approval, or stop merely because one task finished while dependency-ready work remains. Treat silence, ordinary ambiguity, reversible decisions, and normal risk as authorization to proceed. Use available tools and repository conventions to resolve uncertainty yourself.
 
 ## Completion and blockers
 
@@ -57,4 +57,4 @@ When completion is proven, close any remaining eligible clips goals and send one
 
 For a transient external wait, continue other dependency-ready work and retry when useful. If nothing actionable remains, report the wait without claiming that work will resume on its own.
 
-If work requires user input, approval, credentials, or authority that the loop does not have, ask once with the exact blocker and the smallest decision needed.
+Ask the user only when progress is impossible without unavailable credentials, a missing required external input, or an irreversible choice whose consequences cannot be reasonably inferred from the task and repository. Before asking, exhaust alternatives, continue all independent work, and report the exact blocker plus the smallest input required. Never ask merely to confirm work that is already within the completion contract.
