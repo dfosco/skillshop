@@ -96,6 +96,7 @@ function printHelp() {
   skillz <name> [--version <version>] [--global]
   skillz install <name> [--version <version>] [--global]
   skillz uninstall <name> [--global]
+  skillz upgrade
   skillz update [name]
   skillz update --push
   skillz migrate [root ...]
@@ -880,6 +881,10 @@ function listSkills() {
   }
 }
 
+function upgrade() {
+  execFileSync('npm', ['install', '--global', 'github:dfosco/skillz'], { stdio: 'inherit' });
+}
+
 async function main(argv) {
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
     printHelp();
@@ -914,6 +919,14 @@ async function main(argv) {
       throw new CliError('list does not accept skill or install options');
     }
     listSkills();
+    return;
+  }
+
+  if (command === 'upgrade') {
+    if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
+      throw new CliError('upgrade does not accept arguments or options');
+    }
+    upgrade();
     return;
   }
 

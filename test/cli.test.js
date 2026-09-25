@@ -89,6 +89,23 @@ test('init reports a useful error when agent selection receives EOF', () => {
   }
 });
 
+test('upgrade installs the latest package globally from GitHub', () => {
+  const root = createRepository();
+  const binDirectory = path.join(root, 'bin');
+  const npmPath = path.join(binDirectory, 'npm');
+  const argsPath = path.join(root, 'npm-args');
+  fs.mkdirSync(binDirectory);
+  fs.writeFileSync(npmPath, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsPath}"\n`);
+  fs.chmodSync(npmPath, 0o755);
+
+  try {
+    run(root, ['upgrade'], { PATH: `${binDirectory}:${process.env.PATH}` });
+    assert.equal(fs.readFileSync(argsPath, 'utf8'), 'install\n--global\ngithub:dfosco/skillz\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('config agents replaces the saved multi-selection', () => {
   const root = createRepository();
   const configDirectory = path.join(root, '.git', 'skillz-test-home');
