@@ -13,6 +13,7 @@ const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.j
 const lockFileName = '.skillz-lock';
 const registryFileName = 'repositories.json';
 const configFileName = 'config.json';
+const globalSkillsFileName = 'global-skills.json';
 const excludeBlockStart = '# >>> skillz managed dependencies >>>';
 const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
 const agentsSourcePath = path.join(packageRoot, 'agents-content', 'AGENTS.md');
@@ -105,7 +106,7 @@ function printHelp() {
 Install, uninstall, and update skills from the local registry.
 
 Options:
-  -g, --global             Use configured system skill directories without a lockfile
+  -g, --global             Use configured system skill directories without a project lockfile
       --codex              Target Codex instructions when installing agents
       --copilot            Target Copilot instructions when installing agents
       --push               Update every registered repository
@@ -230,14 +231,17 @@ async function initialize() {
   console.log('Change this setting with `skillz config agents`.');
 }
 
-function projectRoot(startDir) {
+function projectRoot(startDir, { required = true } = {}) {
   let current = path.resolve(startDir);
 
   while (true) {
     if (fs.existsSync(path.join(current, '.git'))) return current;
 
     const parent = path.dirname(current);
-    if (parent === current) throw new CliError(`${path.resolve(startDir)} is not inside a Git repository`);
+    if (parent === current) {
+      if (!required) return null;
+      throw new CliError(`${path.resolve(startDir)} is not inside a Git repository`);
+    }
     current = parent;
   }
 }
@@ -256,8 +260,9 @@ function directoriesToRoot(startDir, rootDir) {
   }
 }
 
-function findLockRoot(cwd) {
-  const root = projectRoot(cwd);
+function findLockRoot(cwd, options) {
+  const root = projectRoot(cwd, options);
+  if (!root) return null;
   return directoriesToRoot(cwd, root)
     .find((directory) => fs.existsSync(path.join(directory, lockFileName))) ?? null;
 }
@@ -351,8 +356,10 @@ function writeLock(root, lock) {
   );
   const stableLock = { lockfileVersion: 2, registry: 'local', skills };
   const lockPath = path.join(root, lockFileName);
+  const contents = `${JSON.stringify(stableLock, null, 2)}\n`;
+  if (fs.existsSync(lockPath) && fs.readFileSync(lockPath, 'utf8') === contents) return;
   const temporaryPath = `${lockPath}.tmp-${process.pid}`;
-  fs.writeFileSync(temporaryPath, `${JSON.stringify(stableLock, null, 2)}\n`);
+  fs.writeFileSync(temporaryPath, contents);
   fs.renameSync(temporaryPath, lockPath);
 }
 
@@ -439,9 +446,11 @@ function writeRegistry(repositories) {
     registryVersion: 1,
     repositories: [...new Set(repositories.map(canonicalPath))].sort()
   };
+  const contents = `${JSON.stringify(stableRegistry, null, 2)}\n`;
+  if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === contents) return;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.tmp-${process.pid}`;
-  fs.writeFileSync(temporaryPath, `${JSON.stringify(stableRegistry, null, 2)}\n`);
+  fs.writeFileSync(temporaryPath, contents);
   fs.renameSync(temporaryPath, filePath);
 }
 
@@ -532,6 +541,172 @@ function maintainRepository(root, lock, { register = true, untrack = false } = {
   if (register) registerRepository(root);
 }
 
+function manifestParts(contents, label) {
+  const newline = contents.includes('\r\n') ? '\r\n' : '\n';
+  if (!contents.startsWith(`---${newline}`)) return { lines: [], body: contents, newline };
+  const end = contents.indexOf(`${newline}---`, 3);
+  if (end === -1 || !['', '\n', '\r'].includes(contents[end + newline.length + 3] ?? '')) {
+    throw new CliError(`${label} has unterminated front matter`);
+  }
+  return {
+    lines: contents.slice(3 + newline.length, end).split(newline),
+    body: contents.slice(end + newline.length + 3),
+    newline
+  };
+}
+
+function repairInstalledManifest(name, entry, manifestPath) {
+  const contents = fs.readFileSync(manifestPath, 'utf8');
+  const { lines, body, newline } = manifestParts(contents, manifestPath);
+  const sourcePath = path.join(skillsContentRoot, name, 'SKILL.md');
+  const sourceLines = fs.existsSync(sourcePath)
+    ? manifestParts(fs.readFileSync(sourcePath, 'utf8'), sourcePath).lines
+    : [];
+  const sourceField = (key) => sourceLines.find((line) => line.startsWith(`${key}:`))?.slice(key.length + 1).trim();
+  const setField = (key, value) => {
+    const index = lines.findIndex((line) => line.startsWith(`${key}:`));
+    const replacement = `${key}: ${value}`;
+    if (index === -1) lines.push(replacement);
+    else if (unquote(lines[index].slice(key.length + 1)) !== unquote(value)) lines[index] = replacement;
+  };
+  setField('name', JSON.stringify(name));
+  const description = lines.find((line) => line.startsWith('description:'))?.slice(12).trim();
+  if (!description || ['""', "''", 'null', '~'].includes(description)) {
+    const fallback = sourceField('description');
+    if (!fallback) throw new CliError(`cannot restore description for ${manifestPath}`);
+    setField('description', fallback);
+  }
+
+  let metadataIndex = lines.findIndex((line) => /^metadata:/.test(line));
+  if (metadataIndex === -1) {
+    metadataIndex = lines.length;
+    lines.push('metadata:');
+  } else if (!/^metadata:\s*(?:#.*)?$/.test(lines[metadataIndex])) {
+    throw new CliError(`${manifestPath} must use a metadata block mapping`);
+  }
+  let metadataEnd = metadataIndex + 1;
+  while (metadataEnd < lines.length && /^(\s|$|#)/.test(lines[metadataEnd])) metadataEnd += 1;
+  const indent = lines.slice(metadataIndex + 1, metadataEnd)
+    .find((line) => /^\s+\S/.test(line))?.match(/^\s+/)[0] ?? '  ';
+  const metadata = {};
+  for (const key of ['author', 'version']) {
+    const fieldPrefix = `${indent}${key}:`;
+    const index = lines.findIndex((line, i) => i > metadataIndex && i < metadataEnd && line.startsWith(fieldPrefix));
+    const installed = index === -1 ? null : unquote(lines[index].slice(fieldPrefix.length));
+    const source = sourceLines.find((line) => new RegExp(`^\\s+${key}:`).test(line));
+    const value = typeof entry[key] === 'string' && entry[key].trim()
+      ? entry[key]
+      : installed && !['null', '~'].includes(installed) ? installed
+        : source ? unquote(source.slice(source.indexOf(':') + 1)) : null;
+    if (!value) throw new CliError(`cannot restore metadata.${key} for ${manifestPath}`);
+    metadata[key] = value;
+    const replacement = `${fieldPrefix} ${JSON.stringify(value)}`;
+    if (index === -1) {
+      lines.splice(metadataEnd, 0, replacement);
+      metadataEnd += 1;
+    } else if (installed !== value) lines[index] = replacement;
+  }
+  const separator = body && !body.startsWith(newline) ? newline + newline : '';
+  return { contents: `---${newline}${lines.join(newline)}${newline}---${separator}${body}`, metadata };
+}
+
+function readGlobalSkills() {
+  const filePath = path.join(skillzHome(), globalSkillsFileName);
+  if (!fs.existsSync(filePath)) return emptyLock();
+  let lock;
+  try {
+    lock = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    throw new CliError(`cannot parse ${filePath}: ${error.message}`);
+  }
+  if (lock?.lockfileVersion !== 2 || lock.registry !== 'local' || !lock.skills || Array.isArray(lock.skills)) {
+    throw new CliError(`${filePath} is not a supported skillz global manifest`);
+  }
+  return lock;
+}
+
+function globalTargets(name, entry) {
+  validateSkillName(name);
+  if (!Array.isArray(entry?.paths) || !entry.paths.length) {
+    throw new CliError(`global entry for ${name} has no install paths`);
+  }
+  return uniqueDestinations(entry.paths.map((target) => {
+    if (typeof target !== 'string' || !path.isAbsolute(target) ||
+        path.basename(target) !== name || path.basename(path.dirname(target)) !== 'skills') {
+      throw new CliError(`global entry for ${name} is not an absolute skills/${name} directory`);
+    }
+    assertLocalDestination(os.homedir(), target, `global entry for ${name}`);
+    return target;
+  }));
+}
+
+function writeGlobalSkills(lock) {
+  const skills = Object.fromEntries(Object.entries(lock.skills).sort(([left], [right]) => left.localeCompare(right))
+    .map(([name, entry]) => {
+      const paths = globalTargets(name, entry).sort();
+      return [name, { paths, copies: Object.fromEntries(paths.map((target) => [target, entry.copies?.[target] ?? {}])) }];
+    }));
+  const filePath = path.join(skillzHome(), globalSkillsFileName);
+  const contents = `${JSON.stringify({ ...emptyLock(), skills }, null, 2)}\n`;
+  if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === contents) return;
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const temporaryPath = `${filePath}.tmp-${process.pid}`;
+  fs.writeFileSync(temporaryPath, contents);
+  fs.renameSync(temporaryPath, filePath);
+}
+
+function repairTrackedSkills(root, lock) {
+  const repairs = [];
+  for (const [name, entry] of Object.entries(lock.skills)) {
+    validateSkillName(name);
+    const targets = (root ? lockedTargets(root, name, entry) : globalTargets(name, entry))
+      .filter((target) => fs.existsSync(path.join(target, 'SKILL.md')));
+    if (!targets.length) {
+      delete lock.skills[name];
+      continue;
+    }
+    for (const target of targets) {
+      const manifestPath = path.join(target, 'SKILL.md');
+      assertLocalDestination(root ?? os.homedir(), manifestPath, `manifest for ${name}`);
+      const installation = root ? entry : entry.copies?.[target] ?? {};
+      const repair = repairInstalledManifest(name, installation, manifestPath);
+      if (root) Object.assign(entry, repair.metadata);
+      else {
+        entry.copies ??= {};
+        entry.copies[target] = repair.metadata;
+      }
+      repairs.push({ manifestPath, contents: repair.contents });
+    }
+    entry.paths = targets.map((target) => root ? relativePath(root, target) : target);
+  }
+  for (const { manifestPath, contents } of repairs) {
+    if (fs.readFileSync(manifestPath, 'utf8') !== contents) fs.writeFileSync(manifestPath, contents);
+  }
+}
+
+function reconcileRepository(root, { register = true } = {}) {
+  const lock = readLock(root);
+  repairTrackedSkills(root, lock);
+  writeLock(root, lock);
+  maintainRepository(root, lock, { register });
+}
+
+function reconcileCurrentRepository() {
+  if (fs.existsSync(path.join(skillzHome(), globalSkillsFileName))) {
+    const globalSkills = readGlobalSkills();
+    repairTrackedSkills(null, globalSkills);
+    writeGlobalSkills(globalSkills);
+  }
+  const root = findLockRoot(process.cwd(), { required: false });
+  if (root) reconcileRepository(root, { register: false });
+  const registryExists = fs.existsSync(registryPath());
+  if (!root && !registryExists) return;
+  const registry = readRegistry();
+  const repositories = registry.repositories.filter((directory) => fs.existsSync(path.join(directory, lockFileName)));
+  if (root) repositories.push(root);
+  writeRegistry(repositories);
+}
+
 function replaceSkillDirectory(sourceDir, targetDir) {
   const temporaryDir = `${targetDir}.skillz-tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });
@@ -569,9 +744,16 @@ function installGlobal(name, requestedVersion) {
     ? configuredSkillDirectories(config, 'global')
     : [path.join(os.homedir(), '.agents', 'skills')];
 
+  const globalSkills = readGlobalSkills();
   for (const skillDirectory of skillDirectories) {
     const targetDir = path.join(skillDirectory, name);
+    assertLocalDestination(os.homedir(), targetDir, `global installation for ${name}`);
     const result = installAt(name, requestedVersion, targetDir);
+    const entry = globalSkills.skills[name] ?? { paths: [], copies: {} };
+    entry.paths = [...new Set([...entry.paths, targetDir])];
+    entry.copies[targetDir] = { author: result.author, version: result.version };
+    globalSkills.skills[name] = entry;
+    writeGlobalSkills(globalSkills);
     console.log(`${result.updating ? 'Updated' : 'Installed'} ${name}@${result.version} at ${targetDir}`);
   }
 }
@@ -668,6 +850,13 @@ function uninstallGlobal(name) {
     fs.rmSync(targetDir, { recursive: true });
     console.log(`Uninstalled ${name} from ${targetDir}`);
   }
+  const globalSkills = readGlobalSkills();
+  if (globalSkills.skills[name]) {
+    const remaining = staleTargets(globalTargets(name, globalSkills.skills[name]), installedTargets);
+    if (remaining.length) globalSkills.skills[name].paths = remaining;
+    else delete globalSkills.skills[name];
+    writeGlobalSkills(globalSkills);
+  }
 }
 
 function uninstallLocal(name, cwd) {
@@ -744,6 +933,7 @@ function updateAllRepositories() {
     retained.push(root);
     console.log(`Updating ${root}`);
     try {
+      reconcileRepository(root, { register: false });
       updateLocal(null, root, { register: false });
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
@@ -811,6 +1001,7 @@ function migrateRepositories(requestedRoots, cwd) {
     if (!fs.existsSync(path.join(root, lockFileName))) continue;
 
     try {
+      reconcileRepository(root, { register: false });
       const lock = readLock(root);
       maintainRepository(root, lock, { register: false, untrack: true });
       migrated.push(root);
@@ -989,7 +1180,12 @@ async function main(argv) {
 }
 
 try {
-  await main(process.argv.slice(2));
+  reconcileCurrentRepository();
+  try {
+    await main(process.argv.slice(2));
+  } finally {
+    reconcileCurrentRepository();
+  }
 } catch (error) {
   if (!(error instanceof CliError)) throw error;
   console.error(`skillz: ${error.message}`);

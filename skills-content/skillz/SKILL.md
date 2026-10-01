@@ -3,12 +3,16 @@ name: skillz
 description: Manage repository-local agent skills from the installed skillz registry. Use when a repository has a .skillz-lock or the user asks to install, uninstall, pin, list, or update local skills with skillz.
 metadata:
   author: Daniel Fosco
-  version: "2026.9.1"
+  version: "2026.10.1"
 ---
 
 # Skillz — Local Skill Registry
 
 Use the `skillz` CLI to manage skills in this repository. The project-root `.skillz-lock` is the source of truth for which skill directories are managed by skillz; directories absent from the lock belong to the project or another installer.
+
+This registry is hand-maintained. `metadata.author` is original-author attribution, not ownership. The user can adapt skills locally. skillz does not read other installers' state or update their skills; the user resolves name collisions.
+
+Every invocation, including help, version, and failed commands, reconciles the current project's lockfile, registration, and Git exclusions. It removes missing installation paths and stale repository registrations. Tracked installed frontmatter is repaired without replacing bodies or extra fields: names match directory names, author/version use the installation record, and missing descriptions use the bundled skill. Incomplete records fall back to installed or bundled metadata. Valid files are not rewritten. Invalid lockfiles, unsafe paths, and unsupported frontmatter must be reported, not discarded. Do not silently untrack Git files; that remains an explicit migration operation.
 
 ## Configure agents
 
@@ -41,7 +45,7 @@ skillz install <name> --version <version>
 skillz <name> --global
 ```
 
-`--global` (or `-g`) installs into every configured system skill path without a project lockfile. Global copies are not migrated when the agent setting changes, so remove unwanted global skills before reconfiguration. The local registry contains one current version per skill. `--version` (or `-v`) is an exact compatibility check; do not claim that an unavailable historical version can be resolved.
+`--global` (or `-g`) installs into every configured system skill path without a project lockfile. Installs are recorded in `~/.skillz/global-skills.json` so every command can repair their frontmatter and prune missing paths. Older installs are recorded on explicit reinstall; do not adopt other global skills. Global copies are not migrated when the agent setting changes, so remove unwanted global skills before reconfiguration. The local registry contains one current version per skill. `--version` (or `-v`) is an exact compatibility check; do not claim that an unavailable historical version can be resolved.
 
 ## Update managed skills
 
@@ -54,7 +58,7 @@ skillz update --push
 skillz up --push
 ```
 
-`update` with no name replaces every skill listed in the current repository's `.skillz-lock` and updates its locked metadata. A name updates only that managed skill. `--push` updates every centrally registered repository and cannot be combined with a skill name. Updates replace managed directories, so make source changes in the registry rather than editing installed copies. Global installs are not tracked and cannot be updated with this command; reinstall them by name with `--global`.
+`update` with no name replaces every skill listed in the current repository's `.skillz-lock` and updates its locked metadata. A name updates only that managed skill. `--push` updates every centrally registered repository and cannot be combined with a skill name. Updates and installs replace local edits; keep edits in the registry if they should survive these operations. Global installs cannot be updated with this command; reinstall them by name with `--global`.
 
 ## Migrate existing repositories
 
@@ -75,7 +79,7 @@ skillz rm <name>
 skillz uninstall <name> --global
 ```
 
-Local uninstall removes every managed copy of the named directory only when it is listed in `.skillz-lock`, then removes its lock entry. It must leave unlisted directories alone. Later updates honor the remaining lock entries and do not restore an uninstalled skill. Use `--global` to explicitly remove the same name from the configured system paths; global installs have no lockfile.
+Local uninstall removes every managed copy of the named directory only when it is listed in `.skillz-lock`, then removes its lock entry. It must leave unlisted directories alone. Later updates honor the remaining lock entries and do not restore an uninstalled skill. Use `--global` to explicitly remove the same name from the configured system paths and clear corresponding global records.
 
 ## Inspect the registry and CLI
 
@@ -94,7 +98,7 @@ skillz -h
 
 - Do not manually add unrelated skills to `.skillz-lock`.
 - Do not remove or overwrite unlisted skill directories.
-- Do not hand-edit installed copies when the registry source should change.
+- Installed copies can be edited, but installs and updates replace them. Preserve durable edits in the registry.
 - Do not add lock-managed skill directories or `.skillz-lock` to Git; they are locally excluded dependencies.
-- Global installation with `skillz <name> --global` writes to the configured system paths and is intentionally not tracked by a project lockfile.
+- Global installation with `skillz <name> --global` writes to the configured system paths and records only skillz's own installs in `~/.skillz/global-skills.json`.
 - Use `skillz list` to inspect available local-registry names, versions, and authors.

@@ -99,8 +99,13 @@ test('upgrade installs the latest package globally from GitHub', () => {
   fs.chmodSync(npmPath, 0o755);
 
   try {
+    run(root, ['changelog']);
+    const manifestPath = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
+    fs.writeFileSync(manifestPath, '# Custom body before upgrade\n');
     run(root, ['upgrade'], { PATH: `${binDirectory}:${process.env.PATH}` });
     assert.equal(fs.readFileSync(argsPath, 'utf8'), 'install\n--global\ngithub:dfosco/skillz\n');
+    assert.match(fs.readFileSync(manifestPath, 'utf8'), /metadata:\n  author: "Daniel Fosco"/);
+    assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith('# Custom body before upgrade\n'));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -605,5 +610,199 @@ test('every listed registry skill has author and version metadata', () => {
     'worktree'
   ]) {
     assert.match(output, new RegExp(`^${name}@.+ — .+$`, 'm'));
+  }
+});
+
+test('every command repairs its own metadata without replacing custom content or adopting other skills', async (t) => {
+  for (const args of [[], ['--help'], ['--version'], ['list'], ['init'], ['config', 'agents'], ['agents'], ['--unknown']]) {
+    await t.test(args.join(' ') || 'no arguments', () => {
+      const root = createRepository();
+      try {
+        run(root, ['changelog']);
+        const manifestPath = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
+        const externalPath = path.join(root, '.agents', 'skills', 'external', 'SKILL.md');
+        fs.mkdirSync(path.dirname(externalPath), { recursive: true });
+        fs.writeFileSync(externalPath, 'external content without frontmatter');
+        const externalLock = '{"skills":{"external":{"source":"some/repo"}}}\n';
+        fs.writeFileSync(path.join(root, 'skills-lock.json'), externalLock);
+        fs.writeFileSync(manifestPath, '---\nname: wrong-name\ndescription: My local description\nlicense: MIT\nmetadata:\n  custom: keep-me\n---\n\nMy hand-written body.\n');
+        const lock = readLock(root);
+        lock.skills.changelog.version = 'my-installed-version';
+        lock.skills.changelog.author = 'Original Author';
+        fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify(lock));
+        fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '# personal exclusion\n/personal\n');
+        const registryDirectory = path.join(root, '.git', 'skillz-test-home');
+        fs.writeFileSync(path.join(registryDirectory, 'repositories.json'), JSON.stringify({ registryVersion: 1, repositories: [path.join(root, 'gone')] }));
+
+        const result = runInteractive(root, args, '3\n');
+        assert.equal(result.status, args[0] === '--unknown' ? 1 : 0, result.stderr);
+        const repaired = fs.readFileSync(manifestPath, 'utf8');
+        assert.match(repaired, /^name: "changelog"$/m);
+        assert.match(repaired, /^description: My local description$/m);
+        assert.match(repaired, /^license: MIT$/m);
+        assert.match(repaired, /^  custom: keep-me$/m);
+        assert.match(repaired, /^  author: "Original Author"$/m);
+        assert.match(repaired, /^  version: "my-installed-version"$/m);
+        assert.ok(repaired.endsWith('\n\nMy hand-written body.\n'));
+        assert.equal(fs.readFileSync(externalPath, 'utf8'), 'external content without frontmatter');
+        assert.equal(fs.readFileSync(path.join(root, 'skills-lock.json'), 'utf8'), externalLock);
+        assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillz']);
+        assert.deepEqual(readRegistry(registryDirectory).repositories, [fs.realpathSync(root)]);
+        const excludes = fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8');
+        assert.match(excludes, /# personal exclusion\n\/personal/);
+        assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/changelog/SKILL.md'], { cwd: root }).status, 0);
+        assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/external/SKILL.md'], { cwd: root }).status, 1);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test('cleanup prunes missing copies, normalizes legacy locks, and does not resurrect deleted skills', () => {
+  const root = createRepository();
+  try {
+    assert.equal(runInteractive(root, ['init'], '1,3\n').status, 0);
+    run(root, ['changelog']);
+    const lock = readLock(root);
+    fs.rmSync(path.join(root, '.github', 'skills', 'changelog'), { recursive: true });
+    for (const target of lock.skills.skillz.paths) fs.rmSync(path.join(root, target), { recursive: true });
+    fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify({
+      ...lock, lockfileVersion: 1,
+      skills: { ...lock.skills, missing: { path: '.agents/skills/missing', author: 'A', version: 'old' } }
+    }));
+
+    run(root, ['--help']);
+
+    assert.equal(readLock(root).lockfileVersion, 2);
+    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog']);
+    assert.deepEqual(readLock(root).skills.changelog.paths, ['.agents/skills/changelog']);
+    assert.ok(!fs.existsSync(path.join(root, '.github', 'skills', 'changelog')));
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.github/skills/changelog/SKILL.md'], { cwd: root }).status, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cleanup restores absent frontmatter and is idempotent', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    const manifestPath = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
+    const body = '# My local skill\n\nHand-written content.\n';
+    fs.writeFileSync(manifestPath, body);
+    const lock = readLock(root);
+    delete lock.skills.changelog.author;
+    delete lock.skills.changelog.version;
+    fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify(lock));
+
+    run(root, ['list']);
+
+    assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith(body));
+    assert.equal(readLock(root).skills.changelog.author, 'Daniel Fosco');
+    assert.equal(readLock(root).skills.changelog.version, '2026.8.30');
+    const files = [manifestPath, path.join(root, '.skillz-lock'), path.join(root, '.git', 'info', 'exclude'), path.join(root, '.git', 'skillz-test-home', 'repositories.json')];
+    for (const file of files) fs.utimesSync(file, new Date('2000-01-01'), new Date('2000-01-01'));
+    const before = files.map((file) => fs.statSync(file).mtimeMs);
+    run(root, ['list']);
+    assert.deepEqual(files.map((file) => fs.statSync(file).mtimeMs), before);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cleanup preserves multiline descriptions, custom nested metadata, and CRLF bodies', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    const manifestPath = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
+    const contents = '---\r\nname: changelog\r\ndescription: |\r\n  My description\r\nmetadata:\r\n    custom:\r\n        author: Nested author\r\n    author: Old attribution\r\n    version: Wrong version\r\n---\r\n\r\nCustom body\r\n';
+    fs.writeFileSync(manifestPath, contents);
+
+    run(root, ['--version']);
+
+    const repaired = fs.readFileSync(manifestPath, 'utf8');
+    assert.ok(repaired.includes('description: |\r\n  My description'));
+    assert.ok(repaired.includes('    custom:\r\n        author: Nested author'));
+    assert.ok(repaired.includes('    author: "Daniel Fosco"\r\n    version: "2026.8.30"'));
+    assert.ok(repaired.endsWith('\r\n\r\nCustom body\r\n'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('global cleanup repairs only explicitly recorded installs and works outside Git', () => {
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const env = { HOME: fakeHome, SKILLZ_HOME: path.join(fakeHome, '.skillz') };
+  try {
+    run(fakeHome, ['one-shot', '--global'], env);
+    const manifestPath = path.join(fakeHome, '.agents', 'skills', 'one-shot', 'SKILL.md');
+    const externalPath = path.join(fakeHome, '.agents', 'skills', 'external', 'SKILL.md');
+    fs.mkdirSync(path.dirname(externalPath), { recursive: true });
+    fs.writeFileSync(externalPath, 'external body');
+    const externalLockPath = path.join(fakeHome, '.agents', '.skill-lock.json');
+    fs.writeFileSync(externalLockPath, '{"version":3,"skills":{}}\n');
+    fs.writeFileSync(manifestPath, '# My global copy\n');
+
+    run(fakeHome, ['--help'], env);
+
+    assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith('# My global copy\n'));
+    assert.match(fs.readFileSync(manifestPath, 'utf8'), /author: "Daniel Fosco"/);
+    assert.equal(fs.readFileSync(externalPath, 'utf8'), 'external body');
+    assert.equal(fs.readFileSync(externalLockPath, 'utf8'), '{"version":3,"skills":{}}\n');
+    assert.ok(!fs.existsSync(path.join(fakeHome, '.skillz-lock')));
+    const recordPath = path.join(env.SKILLZ_HOME, 'global-skills.json');
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(recordPath)).skills), ['one-shot']);
+    fs.rmSync(path.dirname(manifestPath), { recursive: true });
+    run(fakeHome, ['list'], env);
+    assert.deepEqual(JSON.parse(fs.readFileSync(recordPath)).skills, {});
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('cleanup refuses invalid lock paths without changing installed content', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    const lock = readLock(root);
+    lock.skills.changelog.paths = ['../skills/changelog'];
+    fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify(lock));
+    const manifestPath = path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md');
+    fs.writeFileSync(manifestPath, 'leave this alone');
+
+    const result = runInteractive(root, ['--help'], '');
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /points outside the project/);
+    assert.equal(fs.readFileSync(manifestPath, 'utf8'), 'leave this alone');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('global reinstall preserves the recorded metadata of copies in previous agent paths', () => {
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const env = { HOME: fakeHome, SKILLZ_HOME: path.join(fakeHome, '.skillz') };
+  try {
+    assert.equal(runInteractive(fakeHome, ['init'], '2\n', env).status, 0);
+    run(fakeHome, ['one-shot', '--global'], env);
+    const oldPath = path.join(fakeHome, '.claude', 'skills', 'one-shot');
+    const recordPath = path.join(env.SKILLZ_HOME, 'global-skills.json');
+    const record = JSON.parse(fs.readFileSync(recordPath));
+    record.skills['one-shot'].copies[oldPath] = { author: 'Original Author', version: 'old-copy-version' };
+    fs.writeFileSync(recordPath, JSON.stringify(record));
+    fs.writeFileSync(path.join(oldPath, 'SKILL.md'), 'Old custom body\n');
+
+    assert.equal(runInteractive(fakeHome, ['config', 'agents'], '3\n', env).status, 0);
+    run(fakeHome, ['one-shot', '--global'], env);
+
+    const installed = JSON.parse(fs.readFileSync(recordPath)).skills['one-shot'];
+    assert.equal(installed.copies[oldPath].version, 'old-copy-version');
+    assert.equal(installed.copies[path.join(fakeHome, '.agents', 'skills', 'one-shot')].version, '2026.8.21');
+    assert.match(fs.readFileSync(path.join(oldPath, 'SKILL.md'), 'utf8'), /version: "old-copy-version"/);
+    assert.ok(fs.readFileSync(path.join(oldPath, 'SKILL.md'), 'utf8').endsWith('Old custom body\n'));
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });

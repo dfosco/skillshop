@@ -2,6 +2,10 @@
 
 `skillz` is a local registry and CLI for installing reusable agent skills into a project. It tracks the skills it manages in `.skillz-lock` without adopting or overwriting unrelated skill directories.
 
+The registry is hand-maintained. `metadata.author` records the original author, not an installer or ownership boundary. You can adapt the registry and installed copies to your needs. Explicit installs and updates replace installed copies, including local edits.
+
+Other skill installers can use the same directories. skillz does not inspect their lockfiles or manage their updates. Name collisions are yours to resolve: local installs refuse an existing unlisted destination, while explicit global installs replace the same name in the configured paths.
+
 Project skill installations are dependencies, not repository source. The CLI adds `.skillz-lock` and only the managed skill directories to a marked block in the repository's local Git `info/exclude`; it does not modify the project's tracked `.gitignore` or hide unrelated skills.
 
 ## Requirements
@@ -62,6 +66,8 @@ The CLI installs into every distinct project path selected by `skillz init`. Eac
 
 Every project-local install is registered by absolute path in `~/.skillz/repositories.json`. This central registry drives cross-repository updates; exact installation details remain in each project's `.skillz-lock`.
 
+Every command, including help and version queries, reconciles skillz bookkeeping for the current project. It normalizes the lockfile, drops missing installation paths, repairs registration and Git exclusions, and removes registrations whose lockfile no longer exists. It repairs the frontmatter of tracked installed skills while preserving their bodies and extra fields. Names match their installation directories; author and version come from the installation record, with installed or bundled metadata as a fallback when the record is incomplete. Missing descriptions come from the bundled skill. Healthy files are left untouched. Invalid lockfiles, unsafe paths, and unsupported frontmatter produce an error rather than being silently discarded. Git index cleanup remains an explicit `skillz migrate` operation.
+
 Update every managed skill, or one named skill, from the bundled registry:
 
 ```bash
@@ -69,7 +75,7 @@ skillz update
 skillz update one-shot
 ```
 
-Updates replace managed skill directories. Make changes in this registry rather than editing installed copies. Directories absent from `.skillz-lock` are left alone.
+Updates replace managed skill directories. Keep edits in this registry if they should survive an update. Directories absent from `.skillz-lock` are left alone.
 
 Update every registered repository:
 
@@ -106,8 +112,8 @@ To install a skill globally without creating a project lockfile:
 skillz one-shot --global
 ```
 
-Global skills are written to every distinct system path selected by `skillz init` and are not tracked or updated by project or cross-repository updates.
-Remove one explicitly with `skillz uninstall one-shot --global`. Because global copies are untracked, change the configured agents only after removing any global skills that should not remain in the old paths.
+Global skills are written to every distinct system path selected by `skillz init`. skillz records these installs in `~/.skillz/global-skills.json` for frontmatter repair and missing-path cleanup on every command, even outside Git. They are not updated by project or cross-repository updates. Older global installs are recorded when you explicitly reinstall them; unrelated global skills are never adopted by directory scanning.
+Remove one explicitly with `skillz uninstall one-shot --global`. Global copies are not migrated when the configured agents change, so remove any unwanted copies in the old paths before reconfiguration. Explicit global removal addresses the configured paths by name.
 
 ## Agent instructions
 
@@ -125,7 +131,7 @@ skillz agents --global --codex
 skillz agents --global --copilot
 ```
 
-Global targets are `~/.codex/AGENTS.md` and `~/.copilot/copilot-instructions.md`. Existing content is retained; skillz appends the guidance and a versioned installation marker, and does not append it again when that marker is present.
+Global targets are `~/.agents/AGENTS.md` and `~/.copilot/copilot-instructions.md`. Existing content is retained; skillz appends the guidance and a versioned installation marker, and does not append it again when that marker is present.
 
 ## Version behavior
 
