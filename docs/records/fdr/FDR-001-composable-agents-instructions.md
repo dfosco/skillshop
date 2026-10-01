@@ -2,7 +2,7 @@
 
 **Status:** Active
 **Date:** 2026-10-02
-**Behavior commit:** (this change)
+**Behavior commit:** 27723e8360a6b86afcd51e3de887fdc69ec22ffa
 **Supersedes:** None
 
 ## Overview

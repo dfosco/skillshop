@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-10-02
-**Decision basis:** (this change)
+**Decision basis:** 27723e8360a6b86afcd51e3de887fdc69ec22ffa
 **Supersedes:** None
 
 ## Context
