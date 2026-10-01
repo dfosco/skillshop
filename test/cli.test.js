@@ -5,9 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { composeAgentsInstructions } from '../src/agents-instructions.js';
+import { legacyAgentsContent } from '../src/legacy-agents-content.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = path.join(repositoryRoot, 'src', 'cli.js');
+const bundledContent = path.join(repositoryRoot, 'agents-content');
+const packageJson = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
+const composedInstructions = composeAgentsInstructions(bundledContent).content.trimEnd();
+const agentsBlock = `<!-- skillz agents: begin v${packageJson.version} -->\n${composedInstructions}\n<!-- skillz agents: end -->`;
 
 function createRepository() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-test-'));
@@ -163,7 +169,7 @@ test('configured agents install into every distinct local and global path', () =
   }
 });
 
-test('appends agents instructions to existing local and selected global files', () => {
+test('installs agents instructions into managed blocks in local and selected global files', () => {
   const root = createRepository();
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
   const defaultHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
@@ -171,29 +177,121 @@ test('appends agents instructions to existing local and selected global files', 
   const localTarget = path.join(root, 'AGENTS.md');
   const codexTarget = path.join(fakeHome, '.agents', 'AGENTS.md');
   const copilotTarget = path.join(fakeHome, '.copilot', 'copilot-instructions.md');
-  const source = fs.readFileSync(path.join(repositoryRoot, 'agents-content', 'AGENTS.md'), 'utf8').trimEnd();
-  const marker = '<!-- skillz agents: AGENTS.md@0.3.0 -->';
   try {
     fs.writeFileSync(localTarget, 'local instructions\n');
     fs.mkdirSync(path.dirname(codexTarget), { recursive: true });
     fs.writeFileSync(codexTarget, 'codex instructions\n');
 
-    run(root, ['agents'], env);
-    run(root, ['agents'], env);
+    const firstRun = run(root, ['agents'], env);
+    assert.match(firstRun, /Installed agents instructions at/);
+    const rerun = run(root, ['agents'], env);
+    assert.match(rerun, /Agents instructions already installed at/);
     run(root, ['agents', '--global', '--codex'], env);
     assert.ok(!fs.existsSync(copilotTarget));
     run(root, ['agents', '--global', '--copilot'], env);
     run(root, ['agents', '--global'], { HOME: defaultHome });
 
-    assert.equal(fs.readFileSync(localTarget, 'utf8'), `local instructions\n\n${source}\n\n${marker}\n`);
-    assert.equal(fs.readFileSync(codexTarget, 'utf8'), `codex instructions\n\n${source}\n\n${marker}\n`);
-    assert.equal(fs.readFileSync(copilotTarget, 'utf8'), `${source}\n\n${marker}\n`);
-    assert.equal(fs.readFileSync(path.join(defaultHome, '.agents', 'AGENTS.md'), 'utf8'), `${source}\n\n${marker}\n`);
-    assert.equal(fs.readFileSync(path.join(defaultHome, '.copilot', 'copilot-instructions.md'), 'utf8'), `${source}\n\n${marker}\n`);
+    assert.equal(fs.readFileSync(localTarget, 'utf8'), `local instructions\n\n${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(codexTarget, 'utf8'), `codex instructions\n\n${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(copilotTarget, 'utf8'), `${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(defaultHome, '.agents', 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(defaultHome, '.copilot', 'copilot-instructions.md'), 'utf8'), `${agentsBlock}\n`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(fakeHome, { recursive: true, force: true });
     fs.rmSync(defaultHome, { recursive: true, force: true });
+  }
+});
+
+test('refreshes stale managed agents instructions in place', () => {
+  const root = createRepository();
+  try {
+    const target = path.join(root, 'AGENTS.md');
+    fs.writeFileSync(
+      target,
+      'before\n\n<!-- skillz agents: begin v0.0.1 -->\nstale guidance\n<!-- skillz agents: end -->\n\nafter\n'
+    );
+
+    const output = run(root, ['agents']);
+    assert.match(output, /Refreshed agents instructions at/);
+    assert.equal(
+      fs.readFileSync(target, 'utf8'),
+      `before\n\n${agentsBlock}\n\nafter\n`
+    );  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('migrates a legacy marker installation into the managed block', () => {
+  const root = createRepository();
+  try {
+    const target = path.join(root, 'AGENTS.md');
+    fs.writeFileSync(target, `user\n\n${legacyAgentsContent}\n\n<!-- skillz agents: AGENTS.md@0.3.0 -->\n`);
+
+    run(root, ['agents']);
+    const migrated = fs.readFileSync(target, 'utf8');
+    assert.equal(migrated, `user\n\n${agentsBlock}\n`);
+    assert.doesNotMatch(migrated, /AGENTS\.md@/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('migrates repeated legacy installations and preserves surrounding user content', () => {
+  const root = createRepository();
+  try {
+    const target = path.join(root, 'AGENTS.md');
+    fs.writeFileSync(
+      target,
+      `user\n\n${legacyAgentsContent}\n\n<!-- skillz agents: AGENTS.md@0.2.0 -->\n\n${legacyAgentsContent}\n\n<!-- skillz agents: AGENTS.md@0.3.0 -->\n\ntail\n`
+    );
+
+    run(root, ['agents']);
+    assert.equal(
+      fs.readFileSync(target, 'utf8'),
+      `user\n\n${agentsBlock}\n\ntail\n`
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('refuses to migrate edited legacy guidance and leaves the file untouched', () => {
+  const root = createRepository();
+  try {
+    const target = path.join(root, 'AGENTS.md');
+    const edited = legacyAgentsContent.replace('- Brevity must not hide', '- Edited line');
+    const original = `user\n\n${edited}\n\n<!-- skillz agents: AGENTS.md@0.3.0 -->\n`;
+    fs.writeFileSync(target, original);
+
+    const result = runInteractive(root, ['agents'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /unrecognized legacy skillz agents marker/);
+    assert.equal(fs.readFileSync(target, 'utf8'), original);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('agents validates every global target before writing any of them', () => {
+  const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  try {
+    const codexTarget = path.join(fakeHome, '.agents', 'AGENTS.md');
+    const copilotTarget = path.join(fakeHome, '.copilot', 'copilot-instructions.md');
+    fs.mkdirSync(path.dirname(codexTarget), { recursive: true });
+    fs.mkdirSync(path.dirname(copilotTarget), { recursive: true });
+    fs.writeFileSync(codexTarget, 'codex instructions\n');
+    fs.writeFileSync(copilotTarget, 'broken\n\n<!-- skillz agents: begin v0.0.1 -->\nno end marker\n');
+
+    const result = runInteractive(root, ['agents', '--global'], '', { HOME: fakeHome });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /markers are malformed/);
+    assert.equal(fs.readFileSync(codexTarget, 'utf8'), 'codex instructions\n');
+    assert.equal(fs.readFileSync(copilotTarget, 'utf8'), 'broken\n\n<!-- skillz agents: begin v0.0.1 -->\nno end marker\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 

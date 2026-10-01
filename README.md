@@ -111,13 +111,13 @@ Remove one explicitly with `skillz uninstall one-shot --global`. Because global 
 
 ## Agent instructions
 
-Append this package's bundled `agents-content/AGENTS.md` guidance to an existing repository-root `AGENTS.md`:
+Install this package's bundled agent guidance into a managed block in an existing repository-root `AGENTS.md`:
 
 ```bash
 skillz agents
 ```
 
-Append it to both supported global instruction files, or select one target:
+Or into the supported global instruction files, optionally selecting a target:
 
 ```bash
 skillz agents --global
@@ -125,7 +125,25 @@ skillz agents --global --codex
 skillz agents --global --copilot
 ```
 
-Global targets are `~/.codex/AGENTS.md` and `~/.copilot/copilot-instructions.md`. Existing content is retained; skillz appends the guidance and a versioned installation marker, and does not append it again when that marker is present.
+Global targets are `~/.agents/AGENTS.md` (Codex) and `~/.copilot/copilot-instructions.md` (Copilot). A missing repository-root `AGENTS.md` is never created.
+
+### Bundled fragments
+
+`agents-content/AGENTS.md` is the base template. Installation composes it with every `*.block.md` file directly inside `agents-content/`:
+
+- `{{ fragments["name.block.md"] }}` (double or single quotes) renders that fragment at the reference.
+- `{{ blocks }}` renders every fragment that is not referenced by name, in filename order.
+- References are collected across the whole base before rendering, so a named fragment is excluded from `{{ blocks }}` even when its reference appears after the aggregate.
+- Sort fragments by filename. Prefixes such as `000_first.block.md` and `010_later.block.md` control the order; plain `10_` sorts before `2_`, so zero-pad numeric prefixes.
+- Fragment contents are inserted literally; unknown `{{ ... }}` expressions and missing fragments fail installation before any file changes.
+
+### Refresh and migration
+
+Installed guidance sits between `<!-- skillz agents: begin vX.Y.Z -->` and `<!-- skillz agents: end -->`. Rerunning `skillz agents` replaces that block when the composed content or the package version changed and preserves all surrounding content; nothing is written when everything is already current.
+
+Installations made by skillz 0.3.x (flat guidance plus `<!-- skillz agents: AGENTS.md@<version> -->`) are migrated to the managed block automatically, and repeated legacy copies are consolidated. Edited or unrecognized legacy guidance is left in place and the command exits with a diagnostic naming the marker line.
+
+Destination instruction files are installation targets only: skillz does not interpret fragment references inside them. Using your own `AGENTS.md` as a fragment template is future work.
 
 ## Version behavior
 

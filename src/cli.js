@@ -6,17 +6,17 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
+import { AgentsInstructionsError, applyInstructions, composeAgentsInstructions } from './agents-instructions.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillsContentRoot = path.join(packageRoot, 'skills-content');
+const agentsContentRoot = path.join(packageRoot, 'agents-content');
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
 const lockFileName = '.skillz-lock';
 const registryFileName = 'repositories.json';
 const configFileName = 'config.json';
 const excludeBlockStart = '# >>> skillz managed dependencies >>>';
 const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
-const agentsSourcePath = path.join(packageRoot, 'agents-content', 'AGENTS.md');
-const agentsMarker = `<!-- skillz agents: AGENTS.md@${packageJson.version} -->`;
 const globalAgentsTargets = {
   codex: path.join('.agents', 'AGENTS.md'),
   copilot: path.join('.copilot', 'copilot-instructions.md')
@@ -576,36 +576,41 @@ function installGlobal(name, requestedVersion) {
   }
 }
 
-function appendAgents(targetPath) {
-  const existing = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf8') : '';
-  if (existing.includes(agentsMarker)) {
-    console.log(`Agents instructions already installed at ${targetPath}`);
-    return;
-  }
-
-  const source = fs.readFileSync(agentsSourcePath, 'utf8').trimEnd();
-  const separator = existing
-    ? existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n'
-    : '';
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  fs.appendFileSync(targetPath, `${separator}${source}\n\n${agentsMarker}\n`);
-  console.log(`Installed agents instructions at ${targetPath}`);
-}
-
 function installAgents(cwd, globalInstall, targets) {
+  const composed = composeAgentsInstructions(agentsContentRoot);
+  const targetPaths = [];
   if (globalInstall) {
     const selected = targets.length ? targets : Object.keys(globalAgentsTargets);
-    for (const target of selected) appendAgents(path.join(os.homedir(), globalAgentsTargets[target]));
-    return;
+    targetPaths.push(...selected.map((target) => path.join(os.homedir(), globalAgentsTargets[target])));
+  } else {
+    if (targets.length) throw new CliError('--codex and --copilot require --global');
+    const targetPath = path.join(projectRoot(cwd), 'AGENTS.md');
+    if (!fs.existsSync(targetPath)) {
+      console.log(`No local AGENTS.md found at ${targetPath}`);
+      return;
+    }
+    targetPaths.push(targetPath);
   }
 
-  if (targets.length) throw new CliError('--codex and --copilot require --global');
-  const targetPath = path.join(projectRoot(cwd), 'AGENTS.md');
-  if (!fs.existsSync(targetPath)) {
-    console.log(`No local AGENTS.md found at ${targetPath}`);
-    return;
+  // Plan every target before writing any of them, so a rejected file leaves all files intact.
+  const planned = targetPaths.map((targetPath) => {
+    const existing = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf8') : '';
+    return { targetPath, ...applyInstructions(existing, composed.content, packageJson.version) };
+  });
+
+  for (const { targetPath, action, text } of planned) {
+    if (action === 'unchanged') {
+      console.log(`Agents instructions already installed at ${targetPath}`);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, text);
+    console.log(
+      action === 'refreshed'
+        ? `Refreshed agents instructions at ${targetPath}`
+        : `Installed agents instructions at ${targetPath}`
+    );
   }
-  appendAgents(targetPath);
 }
 
 function installLocal(name, requestedVersion, cwd) {
@@ -991,7 +996,7 @@ async function main(argv) {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  if (!(error instanceof CliError)) throw error;
+  if (!(error instanceof CliError) && !(error instanceof AgentsInstructionsError)) throw error;
   console.error(`skillz: ${error.message}`);
   process.exitCode = 1;
 }
