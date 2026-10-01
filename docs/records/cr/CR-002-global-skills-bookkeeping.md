@@ -1,6 +1,6 @@
 # CR-002: Track global skill installs and reconcile bookkeeping on every command
 
-**Status:** In Review
+**Status:** Merged
 **Type:** Feature
 **Branch:** main
 **Base branch:** main

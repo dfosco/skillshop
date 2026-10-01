@@ -1,6 +1,6 @@
 # CR-001: Composable agents instructions with managed refresh
 
-**Status:** In Review
+**Status:** Merged
 **Type:** Feature
 **Branch:** add-agents-content-fragment-system
 **Base branch:** main
@@ -57,8 +57,8 @@ See FDR-001; verified by `test/fragments.test.js` (composition, ordering, exclus
 
 ## Review
 
-- [ ] Changed files inspected
-- [ ] Regression coverage reviewed
-- [ ] CR branch and base verified
-- [ ] Stacked dependency reviewed, if applicable
-- [ ] Ready to merge
+- [x] Changed files inspected
+- [x] Regression coverage reviewed
+- [x] CR branch and base verified
+- [x] Stacked dependency reviewed, if applicable
+- [x] Ready to merge
