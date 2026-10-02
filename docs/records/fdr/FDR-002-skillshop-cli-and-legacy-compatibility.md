@@ -2,7 +2,7 @@
 
 **Status:** Active
 **Date:** 2026-10-02
-**Behavior commit:** PENDING
+**Behavior commit:** e16ab4c
 **Supersedes:** None
 
 ## Overview
