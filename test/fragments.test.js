@@ -16,7 +16,7 @@ const bundledContent = path.join(repositoryRoot, 'agents-content');
 const packageJson = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
 
 function withContentDirectory(files, run) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-fragments-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-fragments-'));
   try {
     for (const [name, content] of Object.entries(files)) {
       fs.writeFileSync(path.join(directory, name), content);
@@ -99,7 +99,7 @@ test('an empty aggregate renders nothing', () => {
 });
 
 test('non-block files, nested blocks, and the base template stay out of the aggregate', () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-fragments-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-fragments-'));
   try {
     fs.writeFileSync(path.join(directory, 'AGENTS.md'), '{{ blocks }}\n');
     fs.writeFileSync(path.join(directory, 'a.block.md'), 'A\n');
@@ -141,7 +141,7 @@ test('an unknown placeholder expression fails composition', () => {
 });
 
 test('a missing base template fails composition', () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-fragments-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-fragments-'));
   try {
     throwsAgentsInstructions(() => composeAgentsInstructions(directory), /missing agents base template/);
   } finally {
@@ -159,7 +159,7 @@ test('appends a managed block to existing instructions', () => {
   assert.equal(result.action, 'installed');
   assert.equal(
     result.text,
-    `user instructions\n\n<!-- skillz agents: begin v${packageJson.version} -->\n${composed}\n<!-- skillz agents: end -->\n`
+    `user instructions\n\n<!-- skillshop agents: begin v${packageJson.version} -->\n${composed}\n<!-- skillshop agents: end -->\n`
   );
 });
 
@@ -168,9 +168,9 @@ test('refresh replaces managed block content and preserves surrounding user cont
   const existing = [
     'before',
     '',
-    '<!-- skillz agents: begin v0.0.1 -->',
+    '<!-- skillshop agents: begin v0.0.1 -->',
     'stale guidance',
-    '<!-- skillz agents: end -->',
+    '<!-- skillshop agents: end -->',
     '',
     'after'
   ].join('\n');
@@ -178,13 +178,13 @@ test('refresh replaces managed block content and preserves surrounding user cont
   assert.equal(result.action, 'refreshed');
   assert.equal(
     result.text,
-    `before\n\n<!-- skillz agents: begin v${version} -->\nfresh guidance\n<!-- skillz agents: end -->\n\nafter`
+    `before\n\n<!-- skillshop agents: begin v${version} -->\nfresh guidance\n<!-- skillshop agents: end -->\n\nafter`
   );
 });
 
 test('an unchanged managed block rerun makes no changes', () => {
   const composed = 'composed guidance';
-  const existing = `<!-- skillz agents: begin v${packageJson.version} -->\n${composed}\n<!-- skillz agents: end -->\n`;
+  const existing = `<!-- skillshop agents: begin v${packageJson.version} -->\n${composed}\n<!-- skillshop agents: end -->\n`;
   const result = applyInstructions(existing, composed, packageJson.version);
   assert.equal(result.action, 'unchanged');
   assert.equal(result.text, existing);
@@ -192,17 +192,17 @@ test('an unchanged managed block rerun makes no changes', () => {
 
 test('changed content within the same version still refreshes', () => {
   const version = packageJson.version;
-  const existing = `before\n\n<!-- skillz agents: begin v${version} -->\nstale\n<!-- skillz agents: end -->\n`;
+  const existing = `before\n\n<!-- skillshop agents: begin v${version} -->\nstale\n<!-- skillshop agents: end -->\n`;
   const result = applyInstructions(existing, 'fresh', version);
   assert.equal(result.action, 'refreshed');
   assert.equal(
     result.text,
-    `before\n\n<!-- skillz agents: begin v${version} -->\nfresh\n<!-- skillz agents: end -->\n`
+    `before\n\n<!-- skillshop agents: begin v${version} -->\nfresh\n<!-- skillshop agents: end -->\n`
   );
 });
 
 test('malformed managed block markers are rejected', () => {
-  const withoutEnd = `before\n\n<!-- skillz agents: begin v${packageJson.version} -->\nguidance\n`;
+  const withoutEnd = `before\n\n<!-- skillshop agents: begin v${packageJson.version} -->\nguidance\n`;
   throwsAgentsInstructions(() => applyInstructions(withoutEnd, 'fresh', packageJson.version), /markers are malformed/);
 });
 
@@ -212,7 +212,7 @@ test('migrates an identifiable legacy installation', () => {
   assert.equal(result.action, 'installed');
   assert.equal(
     result.text,
-    `user\n\n<!-- skillz agents: begin v${packageJson.version} -->\nfresh\n<!-- skillz agents: end -->\n`
+    `user\n\n<!-- skillshop agents: begin v${packageJson.version} -->\nfresh\n<!-- skillshop agents: end -->\n`
   );
 });
 
@@ -233,7 +233,7 @@ test('migrates copies appended across package versions', () => {
   assert.equal(result.action, 'installed');
   assert.equal(
     result.text,
-    `user\n\n<!-- skillz agents: begin v${packageJson.version} -->\nfresh\n<!-- skillz agents: end -->\n`
+    `user\n\n<!-- skillshop agents: begin v${packageJson.version} -->\nfresh\n<!-- skillshop agents: end -->\n`
   );
 });
 
@@ -257,7 +257,7 @@ test('migration preserves user content around and between legacy copies', () => 
   assert.equal(result.action, 'installed');
   assert.equal(
     result.text,
-    `user\n\nadded between installs\n\n<!-- skillz agents: begin v${packageJson.version} -->\nfresh\n<!-- skillz agents: end -->\n\ntail`
+    `user\n\nadded between installs\n\n<!-- skillshop agents: begin v${packageJson.version} -->\nfresh\n<!-- skillshop agents: end -->\n\ntail`
   );
 });
 

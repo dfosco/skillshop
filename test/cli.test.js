@@ -13,10 +13,10 @@ const cliPath = path.join(repositoryRoot, 'src', 'cli.js');
 const bundledContent = path.join(repositoryRoot, 'agents-content');
 const packageJson = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
 const composedInstructions = composeAgentsInstructions(bundledContent).content.trimEnd();
-const agentsBlock = `<!-- skillz agents: begin v${packageJson.version} -->\n${composedInstructions}\n<!-- skillz agents: end -->`;
+const agentsBlock = `<!-- skillshop agents: begin v${packageJson.version} -->\n${composedInstructions}\n<!-- skillshop agents: end -->`;
 
 function createRepository() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-test-'));
   execFileSync('git', ['init', '-q'], { cwd: root });
   return root;
 }
@@ -27,14 +27,14 @@ function run(root, args, extraEnv = {}) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      SKILLZ_HOME: path.join(root, '.git', 'skillz-test-home'),
+      SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home'),
       ...extraEnv
     }
   });
 }
 
 function readLock(root) {
-  return JSON.parse(fs.readFileSync(path.join(root, '.skillz-lock'), 'utf8'));
+  return JSON.parse(fs.readFileSync(path.join(root, '.skillshop-lock'), 'utf8'));
 }
 
 function readRegistry(directory) {
@@ -52,7 +52,7 @@ function runInteractive(root, args, input, extraEnv = {}) {
     input,
     env: {
       ...process.env,
-      SKILLZ_HOME: path.join(root, '.git', 'skillz-test-home'),
+      SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home'),
       ...extraEnv
     }
   });
@@ -60,13 +60,13 @@ function runInteractive(root, args, input, extraEnv = {}) {
 
 test('init prompts once for agents and points to the reconfiguration command', () => {
   const root = createRepository();
-  const configDirectory = path.join(root, '.git', 'skillz-test-home');
+  const configDirectory = path.join(root, '.git', 'skillshop-test-home');
   try {
     const first = runInteractive(root, ['init'], '1, 2, 4\n');
 
     assert.equal(first.status, 0, first.stderr);
     assert.match(first.stdout, /Which agents do you use\?/);
-    assert.match(first.stdout, /skillz config agents/);
+    assert.match(first.stdout, /skillshop config agents/);
     assert.deepEqual(readConfig(configDirectory), {
       configVersion: 1,
       agents: ['copilot', 'claude', 'opencode']
@@ -76,7 +76,7 @@ test('init prompts once for agents and points to the reconfiguration command', (
     assert.equal(second.status, 0, second.stderr);
     assert.doesNotMatch(second.stdout, /Enter numbers/);
     assert.match(second.stdout, /Agents already configured: Copilot, Claude, OpenCode/);
-    assert.match(second.stdout, /skillz config agents/);
+    assert.match(second.stdout, /skillshop config agents/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -88,7 +88,7 @@ test('init reports a useful error when agent selection receives EOF', () => {
     const result = runInteractive(root, ['init'], '');
 
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /skillz: agent selection requires an answer/);
+    assert.match(result.stderr, /skillshop: agent selection requires an answer/);
     assert.doesNotMatch(result.stderr, /unsettled top-level await/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -109,7 +109,7 @@ test('upgrade installs the latest package globally from GitHub', () => {
     const manifestPath = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
     fs.writeFileSync(manifestPath, '# Custom body before upgrade\n');
     run(root, ['upgrade'], { PATH: `${binDirectory}:${process.env.PATH}` });
-    assert.equal(fs.readFileSync(argsPath, 'utf8'), 'install\n--global\ngithub:dfosco/skillz\n');
+    assert.equal(fs.readFileSync(argsPath, 'utf8'), 'install\n--global\ngithub:dfosco/skillshop\n');
     assert.match(fs.readFileSync(manifestPath, 'utf8'), /metadata:\n  author: "Daniel Fosco"/);
     assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith('# Custom body before upgrade\n'));
   } finally {
@@ -119,7 +119,7 @@ test('upgrade installs the latest package globally from GitHub', () => {
 
 test('config agents replaces the saved multi-selection', () => {
   const root = createRepository();
-  const configDirectory = path.join(root, '.git', 'skillz-test-home');
+  const configDirectory = path.join(root, '.git', 'skillshop-test-home');
   try {
     assert.equal(runInteractive(root, ['init'], '1\n').status, 0);
     run(root, ['changelog']);
@@ -142,8 +142,8 @@ test('config agents replaces the saved multi-selection', () => {
 
 test('configured agents install into every distinct local and global path', () => {
   const root = createRepository();
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
-  const configDirectory = path.join(fakeHome, '.skillz');
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
+  const configDirectory = path.join(fakeHome, '.skillshop');
   const env = { HOME: fakeHome, SKILLZ_HOME: configDirectory };
   try {
     assert.equal(runInteractive(root, ['init'], '1,2,3,4\n', env).status, 0);
@@ -151,7 +151,7 @@ test('configured agents install into every distinct local and global path', () =
 
     for (const directory of ['.github', '.claude', '.agents']) {
       assert.ok(fs.existsSync(path.join(root, directory, 'skills', 'one-shot', 'SKILL.md')));
-      assert.ok(fs.existsSync(path.join(root, directory, 'skills', 'skillz', 'SKILL.md')));
+      assert.ok(fs.existsSync(path.join(root, directory, 'skills', 'skillshop', 'SKILL.md')));
     }
     assert.deepEqual(readLock(root).skills['one-shot'].paths, [
       '.agents/skills/one-shot',
@@ -174,10 +174,10 @@ test('configured agents install into every distinct local and global path', () =
   }
 });
 
-test('installs agents instructions into managed blocks in local and selected global files', () => {
+test('installs agents instructions into managed blocks in local and global files', () => {
   const root = createRepository();
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
-  const defaultHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
+  const defaultHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   const env = { HOME: fakeHome };
   const localTarget = path.join(root, 'AGENTS.md');
   const codexTarget = path.join(fakeHome, '.agents', 'AGENTS.md');
@@ -191,15 +191,15 @@ test('installs agents instructions into managed blocks in local and selected glo
     assert.match(firstRun, /Installed agents instructions at/);
     const rerun = run(root, ['agents'], env);
     assert.match(rerun, /Agents instructions already installed at/);
-    run(root, ['agents', '--global', '--codex'], env);
-    assert.ok(!fs.existsSync(copilotTarget));
-    run(root, ['agents', '--global', '--copilot'], env);
+    run(root, ['agents', '--global'], env);
     run(root, ['agents', '--global'], { HOME: defaultHome });
 
     assert.equal(fs.readFileSync(localTarget, 'utf8'), `local instructions\n\n${agentsBlock}\n`);
     assert.equal(fs.readFileSync(codexTarget, 'utf8'), `codex instructions\n\n${agentsBlock}\n`);
     assert.equal(fs.readFileSync(copilotTarget, 'utf8'), `${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(fakeHome, '.codex', 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
     assert.equal(fs.readFileSync(path.join(defaultHome, '.agents', 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(defaultHome, '.codex', 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
     assert.equal(fs.readFileSync(path.join(defaultHome, '.copilot', 'copilot-instructions.md'), 'utf8'), `${agentsBlock}\n`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -214,7 +214,7 @@ test('refreshes stale managed agents instructions in place', () => {
     const target = path.join(root, 'AGENTS.md');
     fs.writeFileSync(
       target,
-      'before\n\n<!-- skillz agents: begin v0.0.1 -->\nstale guidance\n<!-- skillz agents: end -->\n\nafter\n'
+      'before\n\n<!-- skillshop agents: begin v0.0.1 -->\nstale guidance\n<!-- skillshop agents: end -->\n\nafter\n'
     );
 
     const output = run(root, ['agents']);
@@ -280,20 +280,20 @@ test('refuses to migrate edited legacy guidance and leaves the file untouched', 
 
 test('agents validates every global target before writing any of them', () => {
   const root = createRepository();
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   try {
     const codexTarget = path.join(fakeHome, '.agents', 'AGENTS.md');
     const copilotTarget = path.join(fakeHome, '.copilot', 'copilot-instructions.md');
     fs.mkdirSync(path.dirname(codexTarget), { recursive: true });
     fs.mkdirSync(path.dirname(copilotTarget), { recursive: true });
     fs.writeFileSync(codexTarget, 'codex instructions\n');
-    fs.writeFileSync(copilotTarget, 'broken\n\n<!-- skillz agents: begin v0.0.1 -->\nno end marker\n');
+    fs.writeFileSync(copilotTarget, 'broken\n\n<!-- skillshop agents: begin v0.0.1 -->\nno end marker\n');
 
     const result = runInteractive(root, ['agents', '--global'], '', { HOME: fakeHome });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /markers are malformed/);
     assert.equal(fs.readFileSync(codexTarget, 'utf8'), 'codex instructions\n');
-    assert.equal(fs.readFileSync(copilotTarget, 'utf8'), 'broken\n\n<!-- skillz agents: begin v0.0.1 -->\nno end marker\n');
+    assert.equal(fs.readFileSync(copilotTarget, 'utf8'), 'broken\n\n<!-- skillshop agents: begin v0.0.1 -->\nno end marker\n');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(fakeHome, { recursive: true, force: true });
@@ -305,8 +305,62 @@ test('does not create a missing local AGENTS.md', () => {
   try {
     const output = run(root, ['agents']);
 
-    assert.match(output, /No local AGENTS.md found/);
+    assert.match(output, /No AGENTS.md found/);
     assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('agents works outside Git and builds sibling fragments at the nearest AGENTS.md', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-agents-'));
+  const nested = path.join(root, 'nested');
+  fs.mkdirSync(nested);
+  fs.writeFileSync(path.join(root, 'AGENTS.md'), 'user instructions\n');
+  fs.writeFileSync(path.join(root, '020_second.block.md'), 'second\n');
+  fs.writeFileSync(path.join(root, '010_first.block.md'), 'first\n');
+  try {
+    run(nested, ['agents']);
+    const target = path.join(root, 'AGENTS.md');
+    const first = fs.readFileSync(target, 'utf8');
+    assert.match(first, /<!-- skillshop fragments: begin -->\nfirst\n\nsecond\n<!-- skillshop fragments: end -->/);
+    run(nested, ['agents']);
+    assert.equal(fs.readFileSync(target, 'utf8'), first);
+    fs.writeFileSync(path.join(root, '010_first.block.md'), 'changed\n');
+    run(nested, ['agents']);
+    assert.match(fs.readFileSync(target, 'utf8'), /<!-- skillshop fragments: begin -->\nchanged\n\nsecond\n<!-- skillshop fragments: end -->/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('global agents processes sibling fragments with --global alone', () => {
+  const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
+  const agentsDir = path.join(fakeHome, '.agents');
+  fs.mkdirSync(agentsDir);
+  fs.writeFileSync(path.join(agentsDir, '010_personal.block.md'), 'personal guidance\n');
+  try {
+    run(root, ['agents', '--global'], { HOME: fakeHome });
+    assert.match(fs.readFileSync(path.join(agentsDir, 'AGENTS.md'), 'utf8'), /<!-- skillshop fragments: begin -->\npersonal guidance\n<!-- skillshop fragments: end -->/);
+    assert.ok(fs.existsSync(path.join(fakeHome, '.codex', 'AGENTS.md')));
+    assert.ok(fs.existsSync(path.join(fakeHome, '.copilot', 'copilot-instructions.md')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('skillshop reads legacy lockfiles and writes the new default', () => {
+  const root = createRepository();
+  try {
+    run(root, ['changelog']);
+    fs.renameSync(path.join(root, '.skillshop-lock'), path.join(root, '.skillz-lock'));
+    run(root, ['list']);
+    assert.ok(fs.existsSync(path.join(root, '.skillshop-lock')));
+    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillshop']);
+    assert.equal(packageJson.bin.skillshop, './src/cli.js');
+    assert.equal(packageJson.bin.skillz, packageJson.bin.skillshop);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -333,7 +387,7 @@ test('deduplicates symlinked destinations without deleting the managed copy', ()
 
 test('rejects local agent directories that resolve outside the repository', () => {
   const root = createRepository();
-  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-external-'));
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-external-'));
   try {
     fs.symlinkSync(external, path.join(root, '.agents'));
     assert.equal(runInteractive(root, ['init'], '3\n').status, 0);
@@ -343,7 +397,7 @@ test('rejects local agent directories that resolve outside the repository', () =
     assert.equal(install.status, 1);
     assert.match(install.stderr, /agent skill directory resolves outside the project/);
     assert.ok(!fs.existsSync(path.join(external, 'skills')));
-    assert.ok(!fs.existsSync(path.join(root, '.skillz-lock')));
+    assert.ok(!fs.existsSync(path.join(root, '.skillshop-lock')));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(external, { recursive: true, force: true });
@@ -383,14 +437,14 @@ test('installs into .agents first and records only managed skills', () => {
     run(root, ['one-shot']);
 
     assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'one-shot', 'SKILL.md')));
-    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md')));
-    assert.deepEqual(Object.keys(readLock(root).skills), ['one-shot', 'skillz']);
+    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillshop', 'SKILL.md')));
+    assert.deepEqual(Object.keys(readLock(root).skills), ['one-shot', 'skillshop']);
     assert.deepEqual(
-      readRegistry(path.join(root, '.git', 'skillz-test-home')).repositories,
+      readRegistry(path.join(root, '.git', 'skillshop-test-home')).repositories,
       [fs.realpathSync(root)]
     );
 
-    assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillz-lock'], { cwd: root }).status, 0);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillshop-lock'], { cwd: root }).status, 0);
     assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/one-shot/SKILL.md'], { cwd: root }).status, 0);
     const manualIgnored = spawnSync('git', ['check-ignore', '-q', '.agents/skills/manual/SKILL.md'], { cwd: root });
     assert.equal(manualIgnored.status, 1);
@@ -413,7 +467,7 @@ test('falls back to .github, then .codex, then creates .agents', async (t) => {
 
         const expected = path.join(root, expectedDirectory, 'skills');
         assert.ok(fs.existsSync(path.join(expected, 'changelog', 'SKILL.md')));
-        assert.ok(fs.existsSync(path.join(expected, 'skillz', 'SKILL.md')));
+        assert.ok(fs.existsSync(path.join(expected, 'skillshop', 'SKILL.md')));
         assert.deepEqual(readLock(root).skills.changelog.paths, [`${expectedDirectory}/skills/changelog`]);
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -430,7 +484,8 @@ test('accepts exact versions and rejects unavailable versions', () => {
 
     const mismatch = spawnSync(process.execPath, [cliPath, 'one-shot@1.0.0'], {
       cwd: root,
-      encoding: 'utf8'
+      encoding: 'utf8',
+      env: { ...process.env, SKILLSHOP_HOME: path.join(root, '.git', 'skillshop-test-home') }
     });
     assert.equal(mismatch.status, 1);
     assert.match(mismatch.stderr, /is unavailable/);
@@ -453,15 +508,15 @@ test('normalizes version 1 lock entries when rewriting the lockfile', () => {
         path: entry.paths[0]
       }]))
     };
-    fs.writeFileSync(path.join(root, '.skillz-lock'), `${JSON.stringify(legacy, null, 2)}\n`);
+    fs.writeFileSync(path.join(root, '.skillshop-lock'), `${JSON.stringify(legacy, null, 2)}\n`);
 
     run(root, ['update', 'changelog']);
 
     const normalized = readLock(root);
     assert.equal(normalized.lockfileVersion, 2);
     assert.deepEqual(normalized.skills.changelog.paths, ['.agents/skills/changelog']);
-    assert.deepEqual(normalized.skills.skillz.paths, ['.agents/skills/skillz']);
-    assert.ok(!('path' in normalized.skills.skillz));
+    assert.deepEqual(normalized.skills.skillshop.paths, ['.agents/skills/skillshop']);
+    assert.ok(!('path' in normalized.skills.skillshop));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -484,7 +539,7 @@ test('updates every locked skill without adopting unlisted directories', () => {
       fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'changelog', 'SKILL.md'), 'utf8')
     );
     assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
-    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillz']);
+    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillshop']);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -496,9 +551,9 @@ test('install refreshes every locked skill before adding the requested skill', (
     run(root, ['changelog']);
     run(root, ['one-shot']);
     const changelogManifest = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
-    const skillzManifest = path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md');
+    const skillshopManifest = path.join(root, '.agents', 'skills', 'skillshop', 'SKILL.md');
     fs.writeFileSync(changelogManifest, 'locally modified');
-    fs.writeFileSync(skillzManifest, 'locally modified');
+    fs.writeFileSync(skillshopManifest, 'locally modified');
 
     run(root, ['ship']);
 
@@ -507,11 +562,11 @@ test('install refreshes every locked skill before adding the requested skill', (
       fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'changelog', 'SKILL.md'), 'utf8')
     );
     assert.equal(
-      fs.readFileSync(skillzManifest, 'utf8'),
-      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'skillz', 'SKILL.md'), 'utf8')
+      fs.readFileSync(skillshopManifest, 'utf8'),
+      fs.readFileSync(path.join(repositoryRoot, 'skills-content', 'skillshop', 'SKILL.md'), 'utf8')
     );
     assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'ship', 'SKILL.md')));
-    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'one-shot', 'ship', 'skillz']);
+    assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'one-shot', 'ship', 'skillshop']);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -530,9 +585,9 @@ test('uninstalls only a named locked skill and updates the lockfile', () => {
     assert.match(output, /^Uninstalled changelog /m);
     assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'changelog')));
     assert.equal(fs.readFileSync(unmanagedManifest, 'utf8'), 'unmanaged');
-    assert.deepEqual(Object.keys(readLock(root).skills), ['skillz']);
+    assert.deepEqual(Object.keys(readLock(root).skills), ['skillshop']);
     assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/changelog'], { cwd: root }).status, 1);
-    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/skillz/SKILL.md'], { cwd: root }).status, 0);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/skillshop/SKILL.md'], { cwd: root }).status, 0);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -542,10 +597,10 @@ test('update does not restore a skill removed from the lockfile', () => {
   const root = createRepository();
   try {
     run(root, ['changelog']);
-    run(root, ['uninstall', 'skillz']);
+    run(root, ['uninstall', 'skillshop']);
     run(root, ['update']);
 
-    assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'skillz')));
+    assert.ok(!fs.existsSync(path.join(root, '.agents', 'skills', 'skillshop')));
     assert.deepEqual(Object.keys(readLock(root).skills), ['changelog']);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -562,7 +617,8 @@ test('uninstall rejects skills that are not managed by the project lockfile', ()
 
     const result = spawnSync(process.execPath, [cliPath, 'rm', 'manual'], {
       cwd: root,
-      encoding: 'utf8'
+      encoding: 'utf8',
+      env: { ...process.env, SKILLSHOP_HOME: path.join(root, '.git', 'skillshop-test-home') }
     });
 
     assert.equal(result.status, 1);
@@ -575,7 +631,7 @@ test('uninstall rejects skills that are not managed by the project lockfile', ()
 
 test('installs and uninstalls a global skill without creating a lockfile', () => {
   const root = createRepository();
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   const env = { ...process.env, HOME: fakeHome };
   try {
     execFileSync(process.execPath, [cliPath, 'one-shot', '--global'], {
@@ -592,7 +648,24 @@ test('installs and uninstalls a global skill without creating a lockfile', () =>
 
     assert.match(output, /^Uninstalled one-shot /m);
     assert.ok(!fs.existsSync(path.join(fakeHome, '.agents', 'skills', 'one-shot')));
-    assert.ok(!fs.existsSync(path.join(root, '.skillz-lock')));
+    assert.ok(!fs.existsSync(path.join(root, '.skillshop-lock')));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('installs the grilling skill globally by its registry name', () => {
+  const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
+  try {
+    run(root, ['grilling', '--global'], {
+      HOME: fakeHome,
+      SKILLSHOP_HOME: path.join(fakeHome, '.skillshop')
+    });
+    const manifest = path.join(fakeHome, '.agents', 'skills', 'grilling', 'SKILL.md');
+    assert.ok(fs.existsSync(manifest));
+    assert.match(fs.readFileSync(manifest, 'utf8'), /^---\nname: grilling\n/m);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(fakeHome, { recursive: true, force: true });
@@ -602,7 +675,7 @@ test('installs and uninstalls a global skill without creating a lockfile', () =>
 test('pushes updates to every centrally registered repository and prunes missing repositories', () => {
   const firstRoot = createRepository();
   const secondRoot = createRepository();
-  const registryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-registry-'));
+  const registryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-registry-'));
   const env = { SKILLZ_HOME: registryDirectory };
   try {
     run(firstRoot, ['changelog'], env);
@@ -646,7 +719,7 @@ test('pushes updates to every centrally registered repository and prunes missing
 });
 
 test('migrates existing lockfile repositories, excludes dependencies, and untracks them', () => {
-  const searchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-migrate-'));
+  const searchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-migrate-'));
   const firstRoot = path.join(searchRoot, 'first');
   const secondRoot = path.join(searchRoot, 'second');
   const oldRegistry = path.join(searchRoot, 'old-registry');
@@ -661,7 +734,7 @@ test('migrates existing lockfile repositories, excludes dependencies, and untrac
     run(secondRoot, ['one-shot'], { SKILLZ_HOME: oldRegistry });
 
     for (const root of [firstRoot, secondRoot]) {
-      execFileSync('git', ['add', '-f', '.skillz-lock', '.agents/skills'], { cwd: root });
+      execFileSync('git', ['add', '-f', '.skillshop-lock', '.agents/skills'], { cwd: root });
       fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '');
     }
 
@@ -672,10 +745,10 @@ test('migrates existing lockfile repositories, excludes dependencies, and untrac
       [fs.realpathSync(firstRoot), fs.realpathSync(secondRoot)].sort()
     );
     for (const root of [firstRoot, secondRoot]) {
-      assert.equal(execFileSync('git', ['ls-files', '.skillz-lock', '.agents/skills'], { cwd: root, encoding: 'utf8' }), '');
-      assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillz-lock'], { cwd: root }).status, 0);
-      assert.ok(fs.existsSync(path.join(root, '.skillz-lock')));
-      assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md')));
+      assert.equal(execFileSync('git', ['ls-files', '.skillshop-lock', '.agents/skills'], { cwd: root, encoding: 'utf8' }), '');
+      assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillshop-lock'], { cwd: root }).status, 0);
+      assert.ok(fs.existsSync(path.join(root, '.skillshop-lock')));
+      assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillshop', 'SKILL.md')));
     }
   } finally {
     fs.rmSync(searchRoot, { recursive: true, force: true });
@@ -683,7 +756,9 @@ test('migrates existing lockfile repositories, excludes dependencies, and untrac
 });
 
 test('every listed registry skill has author and version metadata', () => {
-  const output = run(repositoryRoot, ['list']);
+  const root = createRepository();
+  const output = run(root, ['list']);
+  fs.rmSync(root, { recursive: true, force: true });
   for (const name of [
     'architecture-scanner',
     'change-review',
@@ -692,6 +767,7 @@ test('every listed registry skill has author and version metadata', () => {
     'code-buddy',
     'design-system-catalog',
     'flare',
+    'grilling',
     'install-sigmap',
     'interface-craft',
     'loopz',
@@ -700,7 +776,7 @@ test('every listed registry skill has author and version metadata', () => {
     'shadow-clone',
     'ship',
     'shots',
-    'skillz',
+    'skillshop',
     'transcript-clean',
     'transcript-edit',
     'vitest',
@@ -727,9 +803,9 @@ test('every command repairs its own metadata without replacing custom content or
         const lock = readLock(root);
         lock.skills.changelog.version = 'my-installed-version';
         lock.skills.changelog.author = 'Original Author';
-        fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify(lock));
+        fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify(lock));
         fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '# personal exclusion\n/personal\n');
-        const registryDirectory = path.join(root, '.git', 'skillz-test-home');
+        const registryDirectory = path.join(root, '.git', 'skillshop-test-home');
         fs.writeFileSync(path.join(registryDirectory, 'repositories.json'), JSON.stringify({ registryVersion: 1, repositories: [path.join(root, 'gone')] }));
 
         const result = runInteractive(root, args, '3\n');
@@ -744,7 +820,7 @@ test('every command repairs its own metadata without replacing custom content or
         assert.ok(repaired.endsWith('\n\nMy hand-written body.\n'));
         assert.equal(fs.readFileSync(externalPath, 'utf8'), 'external content without frontmatter');
         assert.equal(fs.readFileSync(path.join(root, 'skills-lock.json'), 'utf8'), externalLock);
-        assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillz']);
+        assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillshop']);
         assert.deepEqual(readRegistry(registryDirectory).repositories, [fs.realpathSync(root)]);
         const excludes = fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8');
         assert.match(excludes, /# personal exclusion\n\/personal/);
@@ -764,8 +840,8 @@ test('cleanup prunes missing copies, normalizes legacy locks, and does not resur
     run(root, ['changelog']);
     const lock = readLock(root);
     fs.rmSync(path.join(root, '.github', 'skills', 'changelog'), { recursive: true });
-    for (const target of lock.skills.skillz.paths) fs.rmSync(path.join(root, target), { recursive: true });
-    fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify({
+    for (const target of lock.skills.skillshop.paths) fs.rmSync(path.join(root, target), { recursive: true });
+    fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify({
       ...lock, lockfileVersion: 1,
       skills: { ...lock.skills, missing: { path: '.agents/skills/missing', author: 'A', version: 'old' } }
     }));
@@ -792,14 +868,14 @@ test('cleanup restores absent frontmatter and is idempotent', () => {
     const lock = readLock(root);
     delete lock.skills.changelog.author;
     delete lock.skills.changelog.version;
-    fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify(lock));
+    fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify(lock));
 
     run(root, ['list']);
 
     assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith(body));
     assert.equal(readLock(root).skills.changelog.author, 'Daniel Fosco');
     assert.equal(readLock(root).skills.changelog.version, '2026.8.30');
-    const files = [manifestPath, path.join(root, '.skillz-lock'), path.join(root, '.git', 'info', 'exclude'), path.join(root, '.git', 'skillz-test-home', 'repositories.json')];
+    const files = [manifestPath, path.join(root, '.skillshop-lock'), path.join(root, '.git', 'info', 'exclude'), path.join(root, '.git', 'skillshop-test-home', 'repositories.json')];
     for (const file of files) fs.utimesSync(file, new Date('2000-01-01'), new Date('2000-01-01'));
     const before = files.map((file) => fs.statSync(file).mtimeMs);
     run(root, ['list']);
@@ -830,8 +906,8 @@ test('cleanup preserves multiline descriptions, custom nested metadata, and CRLF
 });
 
 test('global cleanup repairs only explicitly recorded installs and works outside Git', () => {
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
-  const env = { HOME: fakeHome, SKILLZ_HOME: path.join(fakeHome, '.skillz') };
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
+  const env = { HOME: fakeHome, SKILLZ_HOME: path.join(fakeHome, '.skillshop') };
   try {
     run(fakeHome, ['one-shot', '--global'], env);
     const manifestPath = path.join(fakeHome, '.agents', 'skills', 'one-shot', 'SKILL.md');
@@ -848,7 +924,7 @@ test('global cleanup repairs only explicitly recorded installs and works outside
     assert.match(fs.readFileSync(manifestPath, 'utf8'), /author: "Daniel Fosco"/);
     assert.equal(fs.readFileSync(externalPath, 'utf8'), 'external body');
     assert.equal(fs.readFileSync(externalLockPath, 'utf8'), '{"version":3,"skills":{}}\n');
-    assert.ok(!fs.existsSync(path.join(fakeHome, '.skillz-lock')));
+    assert.ok(!fs.existsSync(path.join(fakeHome, '.skillshop-lock')));
     const recordPath = path.join(env.SKILLZ_HOME, 'global-skills.json');
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(recordPath)).skills), ['one-shot']);
     fs.rmSync(path.dirname(manifestPath), { recursive: true });
@@ -865,8 +941,8 @@ test('cleanup refuses invalid lock paths without changing installed content', ()
     run(root, ['changelog']);
     const lock = readLock(root);
     lock.skills.changelog.paths = ['../skills/changelog'];
-    fs.writeFileSync(path.join(root, '.skillz-lock'), JSON.stringify(lock));
-    const manifestPath = path.join(root, '.agents', 'skills', 'skillz', 'SKILL.md');
+    fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify(lock));
+    const manifestPath = path.join(root, '.agents', 'skills', 'skillshop', 'SKILL.md');
     fs.writeFileSync(manifestPath, 'leave this alone');
 
     const result = runInteractive(root, ['--help'], '');
@@ -880,8 +956,8 @@ test('cleanup refuses invalid lock paths without changing installed content', ()
 });
 
 test('global reinstall preserves the recorded metadata of copies in previous agent paths', () => {
-  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillz-home-'));
-  const env = { HOME: fakeHome, SKILLZ_HOME: path.join(fakeHome, '.skillz') };
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
+  const env = { HOME: fakeHome, SKILLZ_HOME: path.join(fakeHome, '.skillshop') };
   try {
     assert.equal(runInteractive(fakeHome, ['init'], '2\n', env).status, 0);
     run(fakeHome, ['one-shot', '--global'], env);

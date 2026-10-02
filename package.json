@@ -1,9 +1,10 @@
 {
-  "name": "skillz",
-  "version": "1.0.0",
+  "name": "skillshop",
+  "version": "1.1.0",
   "description": "Manage bundled agent skills in the current project",
   "type": "module",
   "bin": {
+    "skillshop": "./src/cli.js",
     "skillz": "./src/cli.js"
   },
   "files": [

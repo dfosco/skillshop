@@ -6,22 +6,36 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { AgentsInstructionsError, applyInstructions, composeAgentsInstructions } from './agents-instructions.js';
+import { AgentsInstructionsError, applyInstructions, applyLocalFragments, composeAgentsInstructions } from './agents-instructions.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillsContentRoot = path.join(packageRoot, 'skills-content');
 const agentsContentRoot = path.join(packageRoot, 'agents-content');
 const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
-const lockFileName = '.skillz-lock';
+const lockFileName = '.skillshop-lock';
+const legacyLockFileName = '.skillz-lock';
 const registryFileName = 'repositories.json';
 const configFileName = 'config.json';
 const globalSkillsFileName = 'global-skills.json';
-const excludeBlockStart = '# >>> skillz managed dependencies >>>';
-const excludeBlockEnd = '# <<< skillz managed dependencies <<<';
-const globalAgentsTargets = {
-  codex: path.join('.agents', 'AGENTS.md'),
-  copilot: path.join('.copilot', 'copilot-instructions.md')
-};
+const excludeBlockStart = '# >>> skillshop managed dependencies >>>';
+const excludeBlockEnd = '# <<< skillshop managed dependencies <<<';
+const legacyExcludeBlockStart = '# >>> skillz managed dependencies >>>';
+const legacyExcludeBlockEnd = '# <<< skillz managed dependencies <<<';
+const globalAgentsTargets = [
+  path.join('.codex', 'AGENTS.md'),
+  path.join('.agents', 'AGENTS.md'),
+  path.join('.copilot', 'copilot-instructions.md')
+];
+
+function lockPathFor(root) {
+  const current = path.join(root, lockFileName);
+  const legacy = path.join(root, legacyLockFileName);
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
+}
+
+function hasLock(root) {
+  return fs.existsSync(path.join(root, lockFileName)) || fs.existsSync(path.join(root, legacyLockFileName));
+}
 const agentOptions = [
   { id: 'copilot', label: 'Copilot', local: '.github/skills', global: '.copilot/skills' },
   { id: 'claude', label: 'Claude', local: '.claude/skills', global: '.claude/skills' },
@@ -91,44 +105,46 @@ function availableSkills() {
 
 function printHelp() {
   console.log(`Usage:
-  skillz init
-  skillz config agents
-  skillz agents [--global] [--codex] [--copilot]
-  skillz <name> [--version <version>] [--global]
-  skillz install <name> [--version <version>] [--global]
-  skillz uninstall <name> [--global]
-  skillz upgrade
-  skillz update [name]
-  skillz update --push
-  skillz migrate [root ...]
-  skillz list
+  skillshop init
+  skillshop config agents
+  skillshop agents [--global]
+  skillshop <name> [--version <version>] [--global]
+  skillshop install <name> [--version <version>] [--global]
+  skillshop uninstall <name> [--global]
+  skillshop upgrade
+  skillshop update [name]
+  skillshop update --push
+  skillshop migrate [root ...]
+  skillshop list
 
 Install, uninstall, and update skills from the local registry.
 
 Options:
   -g, --global             Use configured system skill directories without a project lockfile
-      --codex              Target Codex instructions when installing agents
-      --copilot            Target Copilot instructions when installing agents
       --push               Update every registered repository
   -v, --version <version>  Require an exact skill version
   -h, --help               Show this help
 
 Conveniences:
-  skillz i <name>          Alias for install
-  skillz add <name>        Alias for install
-  skillz rm <name>         Alias for uninstall
-  skillz <name>@<version>  Install an exact version
+  skillshop i <name>          Alias for install
+  skillshop add <name>        Alias for install
+  skillshop rm <name>         Alias for uninstall
+  skillshop <name>@<version>  Install an exact version
 
 Available skills:
   ${availableSkills().join('\n  ')}`);
 }
 
-function skillzHome() {
-  return process.env.SKILLZ_HOME || path.join(os.homedir(), '.skillz');
+function skillshopHome() {
+  if (process.env.SKILLSHOP_HOME) return process.env.SKILLSHOP_HOME;
+  if (process.env.SKILLZ_HOME) return process.env.SKILLZ_HOME;
+  const current = path.join(os.homedir(), '.skillshop');
+  const legacy = path.join(os.homedir(), '.skillz');
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
 }
 
 function configPath() {
-  return path.join(skillzHome(), configFileName);
+  return path.join(skillshopHome(), configFileName);
 }
 
 function readConfig() {
@@ -149,7 +165,7 @@ function readConfig() {
     config.agents.length === 0 ||
     config.agents.some((agent) => typeof agent !== 'string' || !knownAgents.has(agent))
   ) {
-    throw new CliError(`${filePath} is not a supported skillz config`);
+    throw new CliError(`${filePath} is not a supported skillshop config`);
   }
 
   return config;
@@ -179,7 +195,7 @@ async function selectAgents() {
   for (const [index, agent] of agentOptions.entries()) {
     console.log(`  ${index + 1}. ${agent.label}`);
   }
-  console.log('You can change this later with `skillz config agents`.');
+  console.log('You can change this later with `skillshop config agents`.');
 
   try {
     while (true) {
@@ -228,7 +244,7 @@ async function initialize() {
   }
 
   console.log(`Agents already configured: ${configuredAgents(config).map(({ label }) => label).join(', ')}`);
-  console.log('Change this setting with `skillz config agents`.');
+  console.log('Change this setting with `skillshop config agents`.');
 }
 
 function projectRoot(startDir, { required = true } = {}) {
@@ -264,7 +280,7 @@ function findLockRoot(cwd, options) {
   const root = projectRoot(cwd, options);
   if (!root) return null;
   return directoriesToRoot(cwd, root)
-    .find((directory) => fs.existsSync(path.join(directory, lockFileName))) ?? null;
+    .find((directory) => hasLock(directory)) ?? null;
 }
 
 function resolveAgentDir(cwd) {
@@ -288,7 +304,7 @@ function emptyLock() {
 }
 
 function readLock(root) {
-  const lockPath = path.join(root, lockFileName);
+  const lockPath = lockPathFor(root);
   if (!fs.existsSync(lockPath)) return emptyLock();
 
   let lock;
@@ -299,7 +315,7 @@ function readLock(root) {
   }
 
   if (![1, 2].includes(lock?.lockfileVersion) || lock.registry !== 'local' || !lock.skills || Array.isArray(lock.skills)) {
-    throw new CliError(`${lockPath} is not a supported skillz lockfile`);
+    throw new CliError(`${lockPath} is not a supported skillshop lockfile`);
   }
 
   return lock;
@@ -330,7 +346,7 @@ function lockedTargets(root, name, entry) {
 }
 
 function inferredSkillDirectories(root, lock, cwd) {
-  const preferredName = lock.skills.skillz ? 'skillz' : Object.keys(lock.skills).sort()[0];
+  const preferredName = lock.skills.skillshop ? 'skillshop' : lock.skills.skillz ? 'skillz' : Object.keys(lock.skills).sort()[0];
   if (!preferredName) return [path.join(resolveAgentDir(cwd), 'skills')];
   return lockedTargets(root, preferredName, lock.skills[preferredName]).map((target) => path.dirname(target));
 }
@@ -364,7 +380,7 @@ function writeLock(root, lock) {
 }
 
 function registryPath() {
-  return path.join(skillzHome(), registryFileName);
+  return path.join(skillshopHome(), registryFileName);
 }
 
 function readRegistry() {
@@ -383,7 +399,7 @@ function readRegistry() {
     !Array.isArray(registry.repositories) ||
     registry.repositories.some((repository) => typeof repository !== 'string' || !path.isAbsolute(repository))
   ) {
-    throw new CliError(`${filePath} is not a supported skillz repository registry`);
+    throw new CliError(`${filePath} is not a supported skillshop repository registry`);
   }
 
   return registry;
@@ -473,6 +489,7 @@ function managedGitPaths(root, lock) {
   const scope = relativePath(gitRoot, canonicalPath(root));
   const scopedPath = (target) => relativePath(gitRoot, path.join(root, target));
   const paths = [scopedPath(lockFileName)];
+  if (fs.existsSync(path.join(root, legacyLockFileName))) paths.push(scopedPath(legacyLockFileName));
 
   for (const [name, entry] of Object.entries(lock.skills)) {
     for (const target of lockedTargets(root, name, entry)) {
@@ -489,7 +506,7 @@ function managedGitPaths(root, lock) {
 
 function gitExcludePattern(relative) {
   const escaped = relative.replaceAll('\\', '\\\\').replace(/([ !#*?\[\]])/g, '\\$1');
-  return `/${escaped}${path.posix.basename(relative) === lockFileName ? '' : '/'}`;
+  return `/${escaped}${[lockFileName, legacyLockFileName].includes(path.posix.basename(relative)) ? '' : '/'}`;
 }
 
 function syncGitExclude(root, lock) {
@@ -504,11 +521,11 @@ function syncGitExclude(root, lock) {
   let insideBlock = false;
 
   for (const line of lines) {
-    if (line === excludeBlockStart) {
+    if (line === excludeBlockStart || line === legacyExcludeBlockStart) {
       insideBlock = true;
       continue;
     }
-    if (line === excludeBlockEnd) {
+    if (line === excludeBlockEnd || line === legacyExcludeBlockEnd) {
       insideBlock = false;
       continue;
     }
@@ -611,7 +628,7 @@ function repairInstalledManifest(name, entry, manifestPath) {
 }
 
 function readGlobalSkills() {
-  const filePath = path.join(skillzHome(), globalSkillsFileName);
+  const filePath = path.join(skillshopHome(), globalSkillsFileName);
   if (!fs.existsSync(filePath)) return emptyLock();
   let lock;
   try {
@@ -620,7 +637,7 @@ function readGlobalSkills() {
     throw new CliError(`cannot parse ${filePath}: ${error.message}`);
   }
   if (lock?.lockfileVersion !== 2 || lock.registry !== 'local' || !lock.skills || Array.isArray(lock.skills)) {
-    throw new CliError(`${filePath} is not a supported skillz global manifest`);
+    throw new CliError(`${filePath} is not a supported skillshop global manifest`);
   }
   return lock;
 }
@@ -646,7 +663,7 @@ function writeGlobalSkills(lock) {
       const paths = globalTargets(name, entry).sort();
       return [name, { paths, copies: Object.fromEntries(paths.map((target) => [target, entry.copies?.[target] ?? {}])) }];
     }));
-  const filePath = path.join(skillzHome(), globalSkillsFileName);
+  const filePath = path.join(skillshopHome(), globalSkillsFileName);
   const contents = `${JSON.stringify({ ...emptyLock(), skills }, null, 2)}\n`;
   if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === contents) return;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -692,7 +709,7 @@ function reconcileRepository(root, { register = true } = {}) {
 }
 
 function reconcileCurrentRepository() {
-  if (fs.existsSync(path.join(skillzHome(), globalSkillsFileName))) {
+  if (fs.existsSync(path.join(skillshopHome(), globalSkillsFileName))) {
     const globalSkills = readGlobalSkills();
     repairTrackedSkills(null, globalSkills);
     writeGlobalSkills(globalSkills);
@@ -702,13 +719,13 @@ function reconcileCurrentRepository() {
   const registryExists = fs.existsSync(registryPath());
   if (!root && !registryExists) return;
   const registry = readRegistry();
-  const repositories = registry.repositories.filter((directory) => fs.existsSync(path.join(directory, lockFileName)));
+  const repositories = registry.repositories.filter((directory) => hasLock(directory));
   if (root) repositories.push(root);
   writeRegistry(repositories);
 }
 
 function replaceSkillDirectory(sourceDir, targetDir) {
-  const temporaryDir = `${targetDir}.skillz-tmp-${process.pid}`;
+  const temporaryDir = `${targetDir}.skillshop-tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });
   fs.rmSync(temporaryDir, { recursive: true, force: true });
   fs.cpSync(sourceDir, temporaryDir, { recursive: true, force: true });
@@ -758,17 +775,26 @@ function installGlobal(name, requestedVersion) {
   }
 }
 
-function installAgents(cwd, globalInstall, targets) {
+function nearestAgentsFile(cwd) {
+  let directory = path.resolve(cwd);
+  while (true) {
+    const candidate = path.join(directory, 'AGENTS.md');
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(directory);
+    if (parent === directory) return null;
+    directory = parent;
+  }
+}
+
+function installAgents(cwd, globalInstall) {
   const composed = composeAgentsInstructions(agentsContentRoot);
   const targetPaths = [];
   if (globalInstall) {
-    const selected = targets.length ? targets : Object.keys(globalAgentsTargets);
-    targetPaths.push(...selected.map((target) => path.join(os.homedir(), globalAgentsTargets[target])));
+    targetPaths.push(...globalAgentsTargets.map((target) => path.join(os.homedir(), target)));
   } else {
-    if (targets.length) throw new CliError('--codex and --copilot require --global');
-    const targetPath = path.join(projectRoot(cwd), 'AGENTS.md');
-    if (!fs.existsSync(targetPath)) {
-      console.log(`No local AGENTS.md found at ${targetPath}`);
+    const targetPath = nearestAgentsFile(cwd);
+    if (!targetPath) {
+      console.log(`No AGENTS.md found at or above ${cwd}`);
       return;
     }
     targetPaths.push(targetPath);
@@ -777,7 +803,10 @@ function installAgents(cwd, globalInstall, targets) {
   // Plan every target before writing any of them, so a rejected file leaves all files intact.
   const planned = targetPaths.map((targetPath) => {
     const existing = fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf8') : '';
-    return { targetPath, ...applyInstructions(existing, composed.content, packageJson.version) };
+    const bundled = applyInstructions(existing, composed.content, packageJson.version);
+    const local = applyLocalFragments(bundled.text, path.dirname(targetPath));
+    const action = existing === local.text ? 'unchanged' : bundled.action === 'installed' || local.action === 'installed' ? 'installed' : 'refreshed';
+    return { targetPath, action, text: local.text };
   });
 
   for (const { targetPath, action, text } of planned) {
@@ -800,7 +829,7 @@ function installLocal(name, requestedVersion, cwd) {
   const lock = readLock(root);
   const config = readConfig();
   const skillDirectories = localSkillDirectories(root, lock, cwd);
-  const names = [...new Set([...Object.keys(lock.skills), name, 'skillz'])].sort();
+  const names = [...new Set([...Object.keys(lock.skills), name, 'skillshop'])].sort();
   const installs = names.map((skillName) => {
     const metadata = skillMetadata(skillName);
     const targetDirs = config || !lock.skills[skillName]
@@ -930,7 +959,7 @@ function updateAllRepositories() {
   const failures = [];
 
   for (const root of registry.repositories) {
-    if (!fs.existsSync(path.join(root, lockFileName))) {
+    if (!hasLock(root)) {
       console.log(`Removed missing repository ${root}`);
       continue;
     }
@@ -943,7 +972,7 @@ function updateAllRepositories() {
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       failures.push(`${root}: ${error.message}`);
-      console.error(`skillz: ${root}: ${error.message}`);
+      console.error(`skillshop: ${root}: ${error.message}`);
     }
   }
 
@@ -956,6 +985,7 @@ function updateAllRepositories() {
 
 const migrationSkipDirectories = new Set([
   '.git',
+  '.skillshop',
   '.skillz',
   '.Trash',
   'Library',
@@ -971,12 +1001,12 @@ function discoverLockRoots(startPath, roots) {
   }
 
   if (stat.isFile()) {
-    if (path.basename(startPath) === lockFileName) roots.add(canonicalPath(path.dirname(startPath)));
+    if ([lockFileName, legacyLockFileName].includes(path.basename(startPath))) roots.add(canonicalPath(path.dirname(startPath)));
     return;
   }
   if (!stat.isDirectory()) return;
 
-  if (fs.existsSync(path.join(startPath, lockFileName))) roots.add(canonicalPath(startPath));
+  if (hasLock(startPath)) roots.add(canonicalPath(startPath));
 
   let entries;
   try {
@@ -1003,7 +1033,7 @@ function migrateRepositories(requestedRoots, cwd) {
   const migrated = [];
   const failures = [];
   for (const root of [...roots].sort()) {
-    if (!fs.existsSync(path.join(root, lockFileName))) continue;
+    if (!hasLock(root)) continue;
 
     try {
       reconcileRepository(root, { register: false });
@@ -1014,7 +1044,7 @@ function migrateRepositories(requestedRoots, cwd) {
     } catch (error) {
       if (!(error instanceof CliError)) throw error;
       failures.push(`${root}: ${error.message}`);
-      console.error(`skillz: ${root}: ${error.message}`);
+      console.error(`skillshop: ${root}: ${error.message}`);
     }
   }
 
@@ -1052,7 +1082,7 @@ function parseArgs(argv) {
     } else if (argument === '--push') {
       pushUpdate = true;
     } else if (argument === '--codex' || argument === '--copilot') {
-      agentsTargets.push(argument.slice(2));
+      throw new CliError(`${argument} is no longer supported; use agents --global`);
     } else if (argument === '--version' || argument === '-v') {
       requestedVersion = argv[index + 1];
       if (!requestedVersion) throw new CliError(`${argument} requires a version`);
@@ -1078,7 +1108,7 @@ function listSkills() {
 }
 
 function upgrade() {
-  execFileSync('npm', ['install', '--global', 'github:dfosco/skillz'], { stdio: 'inherit' });
+  execFileSync('npm', ['install', '--global', 'github:dfosco/skillshop'], { stdio: 'inherit' });
 }
 
 async function main(argv) {
@@ -1151,7 +1181,7 @@ async function main(argv) {
     if (positional.length !== 1 || requestedVersion || pushUpdate) {
       throw new CliError('agents does not accept skill or update options');
     }
-    installAgents(process.cwd(), globalInstall, agentsTargets);
+    installAgents(process.cwd(), globalInstall);
     return;
   }
 
@@ -1193,6 +1223,6 @@ try {
   }
 } catch (error) {
   if (!(error instanceof CliError) && !(error instanceof AgentsInstructionsError)) throw error;
-  console.error(`skillz: ${error.message}`);
+  console.error(`skillshop: ${error.message}`);
   process.exitCode = 1;
 }

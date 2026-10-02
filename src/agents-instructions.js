@@ -8,12 +8,16 @@ const blockSuffix = '.block.md';
 const referencePattern = /\{\{\s*([^{}]+?)\s*\}\}/g;
 const namedReferencePattern = /^fragments\s*\[\s*(["'])([^"'\[\]]+)\1\s*\]$/;
 const aggregateExpression = 'blocks';
-const regionBeginPrefix = '<!-- skillz agents: begin v';
-const regionBeginPattern = /^<!-- skillz agents: begin v\S+ -->$/;
-const regionEndLine = '<!-- skillz agents: end -->';
+const regionBeginPrefix = '<!-- skillshop agents: begin v';
+const regionBeginPattern = /^<!-- (?:skillshop|skillz) agents: begin v\S+ -->$/;
+const regionEndLine = '<!-- skillshop agents: end -->';
+const oldRegionEndLine = '<!-- skillz agents: end -->';
 const legacyMarkerPattern = /^<!-- skillz agents: AGENTS\.md@\S+ -->$/;
+const fragmentsBegin = '<!-- skillshop fragments: begin -->';
+const fragmentsEnd = '<!-- skillshop fragments: end -->';
 
-function discoverBlocks(contentDirectory) {
+export function discoverBlocks(contentDirectory) {
+  if (!fs.existsSync(contentDirectory)) return [];
   return fs
     .readdirSync(contentDirectory, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(blockSuffix))
@@ -93,7 +97,7 @@ function regionText(version, composed) {
 
 function ambiguous(message) {
   return new AgentsInstructionsError(
-    `refusing to update agents instructions: ${message}; fix or remove the affected block manually, then rerun skillz agents`
+    `refusing to update agents instructions: ${message}; fix or remove the affected block manually, then rerun skillshop agents`
   );
 }
 
@@ -107,8 +111,8 @@ function applyManagedRegion(lines, starts, ends, region, composed, version) {
   const [start] = starts;
   const [end] = ends;
   const inner = lines.slice(start + 1, end).join('\n');
-  const installedVersion = lines[start].match(/<!-- skillz agents: begin v(\S+) -->/)[1];
-  if (installedVersion === version && inner === composed) {
+  const installedVersion = lines[start].match(/<!-- (?:skillshop|skillz) agents: begin v(\S+) -->/)[1];
+  if (installedVersion === version && inner === composed && lines[start].startsWith(regionBeginPrefix) && lines[end] === regionEndLine) {
     return { action: 'unchanged', text: lines.join('\n') };
   }
   const next = [...lines.slice(0, start), ...region.split('\n'), ...lines.slice(end + 1)];
@@ -128,8 +132,8 @@ function legacyChunks(lines, markerIndices) {
     if (!owned) {
       throw new AgentsInstructionsError(
         `refusing to update agents instructions: unrecognized legacy skillz agents marker at line ${markerIndex + 1} ` +
-          '(the installed guidance was edited or does not match what skillz installs); ' +
-          'remove the installed skillz guidance manually, then rerun skillz agents'
+          '(the installed guidance was edited or does not match the historical skillz content); ' +
+          'remove the installed legacy guidance manually, then rerun skillshop agents'
       );
     }
     spans.push([start, markerIndex]);
@@ -176,20 +180,40 @@ export function applyInstructions(existing, composed, version) {
   const legacyMarkers = [];
   lines.forEach((line, index) => {
     if (regionBeginPattern.test(line)) begins.push(index);
-    else if (line === regionEndLine) ends.push(index);
+    else if (line === regionEndLine || line === oldRegionEndLine) ends.push(index);
     else if (legacyMarkerPattern.test(line)) legacyMarkers.push(index);
   });
 
   if (begins.length !== ends.length || begins.length > 1) {
     throw ambiguous(
-      'the managed skillz agents block markers are malformed (each marker must appear exactly once on its own line)'
+      'the managed agents block markers are malformed (each marker must appear exactly once on its own line)'
     );
   }
   if (legacyMarkers.length && begins.length) {
-    throw ambiguous('the file contains both legacy skillz agents markers and a managed skillz agents block');
+    throw ambiguous('the file contains both legacy skillz agents markers and a managed agents block');
   }
 
   if (begins.length) return applyManagedRegion(lines, begins, ends, region, composedText, version);
   if (legacyMarkers.length) return migrateLegacy(lines, legacyMarkers, region, composedText, version);
   return { action: 'installed', text: appendRegion(existing, region) };
+}
+
+export function applyLocalFragments(existing, contentDirectory) {
+  const blocks = discoverBlocks(contentDirectory);
+  const lines = existing.split('\n');
+  const begins = lines.flatMap((line, index) => line === fragmentsBegin ? [index] : []);
+  const ends = lines.flatMap((line, index) => line === fragmentsEnd ? [index] : []);
+  if (begins.length !== ends.length || begins.length > 1 || (begins.length && begins[0] >= ends[0])) {
+    throw new AgentsInstructionsError('local fragment markers are malformed');
+  }
+  if (!blocks.length && !begins.length) return { action: 'unchanged', text: existing };
+  const region = blocks.length
+    ? `${fragmentsBegin}\n${blocks.map((block) => block.content).join('\n\n')}\n${fragmentsEnd}`
+    : '';
+  if (!begins.length) return { action: 'installed', text: appendRegion(existing, region) };
+  const current = lines.slice(begins[0], ends[0] + 1).join('\n');
+  if (current === region) return { action: 'unchanged', text: existing };
+  const before = lines.slice(0, begins[0]);
+  const after = lines.slice(ends[0] + 1);
+  return { action: 'refreshed', text: [...before, ...(region ? region.split('\n') : []), ...after].join('\n') };
 }
