@@ -1,6 +1,6 @@
 # CR-003: Rename the CLI to skillshop with skillz compatibility
 
-**Status:** In Review
+**Status:** Merged
 **Type:** Feature
 **Branch:** main
 **Base branch:** main
@@ -49,7 +49,7 @@ The repository has been renamed to `skillshop`, but the checked-in package metad
 - [x] `npm test` — 73 passing.
 - [x] `npm pack --dry-run` includes `skills-content/grilling/SKILL.md` and both bin mappings.
 - [x] Installed the packed tarball into an isolated npm prefix; both `skillshop --version` and `skillz --version` returned 1.1.0, and `skillshop grilling --global` installed the skill under the isolated home.
-- [ ] Install the release from `github:dfosco/skillshop#v1.1.0` into an isolated npm prefix; verify `skillshop --version` and `skillshop grilling --global`.
+- [x] Install the release from `github:dfosco/skillshop#v1.1.0` into an isolated npm prefix; verify `skillshop --version` and `skillshop grilling --global`.
 
 ## Compatibility and operations
 
@@ -62,8 +62,8 @@ The repository has been renamed to `skillshop`, but the checked-in package metad
 
 ## Review
 
-- [ ] Changed files inspected
-- [ ] Regression coverage reviewed
-- [ ] CR branch and base verified
-- [ ] Stacked dependency reviewed, if applicable
-- [ ] Ready to merge
+- [x] Changed files inspected
+- [x] Regression coverage reviewed
+- [x] CR branch and base verified
+- [x] Stacked dependency reviewed, if applicable
+- [x] Ready to merge
