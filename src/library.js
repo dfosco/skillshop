@@ -47,6 +47,9 @@ export function resolveLocalSkill(root, specifier, library = readSkillLibrary(ro
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) throw new Error(`Skill ${normalized} source directory does not exist: ${source}`);
   const realSource = fs.realpathSync(sourceDir);
   if (!inside(packageRoot, realSource)) throw new Error(`Skill ${normalized} source escapes the library package`);
+  if (path.normalize(realSource) !== path.normalize(sourceDir)) {
+    throw new Error(`Skill ${normalized} source must not use symlinks because npm packages omit symbolic links`);
+  }
   const manifestPath = path.join(realSource, 'SKILL.md');
   if (!fs.existsSync(manifestPath)) throw new Error(`Skill ${normalized} is missing SKILL.md`);
   return Object.freeze({ ...parseSkillSpecifier(normalized), kind: 'local', source, sourceDir: realSource, manifestPath });
@@ -88,7 +91,12 @@ export function initSkillLibrary(root = process.cwd()) {
 }
 
 function dependencyNames(pkg) {
-  return new Set(Object.keys({ ...(pkg.dependencies || {}), ...(pkg.peerDependencies || {}) }));
+  const names = new Set(Object.keys(pkg.dependencies || {}));
+  for (const name of Object.keys(pkg.peerDependencies || {})) {
+    if (pkg.peerDependenciesMeta?.[name]?.optional === true) continue;
+    names.add(name);
+  }
+  return names;
 }
 
 function validateExports(packageRoot, pkg, library) {
