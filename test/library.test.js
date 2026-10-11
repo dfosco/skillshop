@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { exportSkill, unexportSkill } from '../src/export.js';
+import { exportSkill, reexportSkill, unexportSkill } from '../src/export.js';
 import { importSkill, resolveSkill } from '../src/import.js';
 import { buildSkillLibrary, readSkillLibrary, validateSkillLibrary } from '../src/library.js';
 import { normalizeSkillSpecifier } from '../src/specifier.js';
@@ -105,7 +105,6 @@ test('re-exports skills from another library without copying their source', asyn
     const scoped = path.join(aggregate, 'node_modules', '@fixture');
     fs.mkdirSync(scoped, { recursive: true });
     fs.symlinkSync(upstream, path.join(scoped, 'library'), 'dir');
-    const { reexportSkill } = await import('../src/export.js');
     reexportSkill({ root: aggregate, specifier: 'skill:demo', from: '@fixture/library' });
     const resolved = await resolveSkill({ library: aggregate, specifier: 'skill:demo' });
     assert.equal(resolved.packageName, '@fixture/aggregate');
@@ -118,4 +117,30 @@ test('re-exports skills from another library without copying their source', asyn
     fs.rmSync(upstream, { recursive: true, force: true });
     fs.rmSync(aggregate, { recursive: true, force: true });
   }
+});
+
+
+test('preserves root package exports while adding the Skillshop subpath', () => {
+  const dir = fixture();
+  try {
+    const pkgPath = path.join(dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    pkg.exports = './src/index.js';
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    const built = JSON.parse(fs.readFileSync(pkgPath));
+    assert.equal(built.exports['.'], './src/index.js');
+    assert.equal(built.exports['./skillshop'], './skillshop.manifest.js');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('failed exports do not corrupt the library source manifest', () => {
+  const dir = fixture();
+  try {
+    fs.writeFileSync(path.join(dir, 'skillshop.library.json'), JSON.stringify({ schemaVersion: 1, exports: {} }, null, 2));
+    assert.throws(() => exportSkill({ root: dir, specifier: 'skill:bad', source: '../outside' }));
+    assert.deepEqual(readSkillLibrary(dir, { required: true }).exports, {});
+    assert.throws(() => reexportSkill({ root: dir, specifier: 'skill:upstream', from: '@missing/pkg' }));
+    assert.deepEqual(readSkillLibrary(dir, { required: true }).exports, {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
