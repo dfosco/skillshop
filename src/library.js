@@ -3,7 +3,7 @@ import path from 'node:path';
 import { normalizeSkillSpecifier, parseSkillSpecifier } from './specifier.js';
 
 export const SKILLSHOP_LIBRARY_FILE = 'skillshop.library.json';
-export const SKILLSHOP_MANIFEST_FILE = 'skillshop.manifest.js';
+export const SKILLSHOP_MANIFEST_FILE = 'skillshop.manifest.mjs';
 export const SKILLSHOP_SCHEMA_VERSION = 1;
 
 function readJson(file) {
@@ -33,7 +33,7 @@ function normalizeTarget(target, exportedSpecifier) {
 
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
-  return relative === '' || (!relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 export function resolveLocalSkill(root, specifier, library = readSkillLibrary(root, { required: true })) {
@@ -88,16 +88,20 @@ export function initSkillLibrary(root = process.cwd()) {
 }
 
 function dependencyNames(pkg) {
-  return new Set(Object.keys({ ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}), ...(pkg.peerDependencies || {}) }));
+  return new Set(Object.keys({ ...(pkg.dependencies || {}), ...(pkg.peerDependencies || {}) }));
 }
 
 function validateExports(packageRoot, pkg, library) {
   const dependencies = dependencyNames(pkg);
   return Object.entries(library.exports).map(([specifier, target]) => {
     if (typeof target === 'string') return resolveLocalSkill(packageRoot, specifier, library);
-    if (!dependencies.has(target.from)) throw new Error(`Re-export ${specifier} requires ${target.from} in dependencies, optionalDependencies, or peerDependencies`);
+    if (!dependencies.has(target.from)) throw new Error(`Re-export ${specifier} requires ${target.from} in dependencies or peerDependencies`);
     return Object.freeze({ ...parseSkillSpecifier(specifier), kind: 'import', from: target.from, importedSpecifier: target.skill });
   });
+}
+
+function relativeUrlPath(source) {
+  return source.split('/').map((segment) => encodeURIComponent(segment)).join('/');
 }
 
 function manifestSource(packageName, library) {
@@ -111,7 +115,7 @@ function manifestSource(packageName, library) {
   const skills = Object.entries(library.exports).sort(([a], [b]) => a.localeCompare(b)).map(([specifier, target]) => {
     if (typeof target === 'string') {
       const directory = target.endsWith('/') ? target : `${target}/`;
-      return `  ${JSON.stringify(specifier)}: new URL(${JSON.stringify(directory)}, import.meta.url).href,`;
+      return `  ${JSON.stringify(specifier)}: new URL(${JSON.stringify(relativeUrlPath(directory))}, import.meta.url).href,`;
     }
     return `  ${JSON.stringify(specifier)}: ${aliases.get(target.from)}.skills[${JSON.stringify(target.skill)}],`;
   }).join('\n');
