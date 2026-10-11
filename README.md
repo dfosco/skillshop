@@ -1,8 +1,8 @@
 # skillshop
 
-`skillshop` is a local registry and CLI for installing reusable agent skills into a project. It tracks the skills it manages in `.skillshop-lock` without adopting or overwriting unrelated skill directories.
+`skillshop` is a registry and CLI for installing reusable agent skills into a project. Registry skills may live locally in `skills-content/` or be imported as package-backed skill descriptors, similar to importing components from a library. It tracks the skills it manages in `.skillshop-lock` without adopting or overwriting unrelated skill directories.
 
-The registry is hand-maintained. `metadata.author` records the original author, not an installer or ownership boundary. You can adapt the registry and installed copies to your needs. Explicit installs and updates replace installed copies, including local edits.
+The registry is hand-maintained. `metadata.author` records the original author, not an installer or ownership boundary. Canonical external skills can be imported by `src/skill-registry.js`; Skillshop currently imports `clips` and `loopz` from `@dfosco/clips/skills` instead of duplicating their `SKILL.md` source. You can adapt the registry and installed copies to your needs. Explicit installs and updates replace installed copies, including local edits.
 
 Other skill installers can use the same directories. skillshop does not inspect their lockfiles or manage their updates. Name collisions are yours to resolve: local installs refuse an existing unlisted destination, while explicit global installs replace the same name in the configured paths.
 
@@ -141,6 +141,27 @@ Existing `<!-- skillz agents: ... -->` blocks are recognized and replaced with s
 
 `skillshop` is the default command and package name. `skillz` remains a CLI alias. New projects use `.skillshop-lock` and new installations use `~/.skillshop`. Existing `.skillz-lock` files are read and rewritten to the new lockfile name. When `~/.skillshop` does not exist, the CLI continues using existing `~/.skillz` state. `SKILLSHOP_HOME` selects a state directory; `SKILLZ_HOME` remains an environment variable alias. The old `skillz` guidance skill remains available for existing locks, while new project installs add `skillshop`.
 
+## Imported skill libraries
+
+Skill libraries can export descriptors instead of asking Skillshop to vendor their Markdown.
+
+For example, Clips exposes:
+
+```js
+import { clipsSkill, loopzSkill } from '@dfosco/clips/skills';
+```
+
+Each descriptor points at the canonical packaged skill directory. Skillshop's
+`src/skill-registry.js` imports those descriptors and combines them with the
+local `skills-content/` registry. Installation, metadata repair, global installs,
+and project updates then use the same source abstraction regardless of where the
+skill originated.
+
+An imported and local skill may not use the same name; duplicate definitions
+fail instead of silently choosing one. This keeps the package import analogous to
+a component import: the library owns the implementation, and Skillshop owns how
+that component is installed.
+
 ## Version behavior
 
 The registry contains one current version of each skill. An exact version is a compatibility check, not a request for a historical release: installation fails when the requested version does not match the bundled version.
@@ -153,4 +174,4 @@ Run the test suite:
 npm test
 ```
 
-Every registry directory under `skills-content/` must contain a `SKILL.md` with `metadata.author` and `metadata.version` in its YAML front matter. The complete `skills-content/` directory is published through the `files` array in `package.json`.
+Every local registry directory under `skills-content/` must contain a `SKILL.md` with `metadata.author` and `metadata.version` in its YAML front matter. Imported skills expose the same directory contract through a package descriptor (`name`, `sourceDir`, and `manifestPath`) and are merged into the same registry at runtime. The complete local `skills-content/` directory and registry code are published through `package.json`.
