@@ -7,7 +7,6 @@ function packageDependencies(root) {
   const pkg = JSON.parse(fs.readFileSync(path.join(path.resolve(root), 'package.json'), 'utf8'));
   return new Set(Object.keys({
     ...(pkg.dependencies || {}),
-    ...(pkg.optionalDependencies || {}),
     ...(pkg.peerDependencies || {}),
   }));
 }
@@ -39,7 +38,7 @@ export function reexportSkill({ root = process.cwd(), specifier, from, importedS
   if (typeof from !== 'string' || !from.trim()) throw new Error('from package is required');
   const packageName = from.trim();
   if (!packageDependencies(root).has(packageName)) {
-    throw new Error(`Re-export ${normalized} requires ${packageName} in dependencies, optionalDependencies, or peerDependencies`);
+    throw new Error(`Re-export ${normalized} requires ${packageName} in dependencies or peerDependencies`);
   }
   const result = updateLibrary(root, (library) => {
     library.exports[normalized] = { from: packageName, skill: imported };
