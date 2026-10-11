@@ -14,12 +14,12 @@ function packageDependencies(root) {
   const pkg = JSON.parse(
     fs.readFileSync(path.join(path.resolve(root), 'package.json'), 'utf8'),
   );
-  return new Set(
-    Object.keys({
-      ...(pkg.dependencies || {}),
-      ...(pkg.peerDependencies || {}),
-    }),
-  );
+  const names = new Set(Object.keys(pkg.dependencies || {}));
+  for (const name of Object.keys(pkg.peerDependencies || {})) {
+    if (pkg.peerDependenciesMeta?.[name]?.optional === true) continue;
+    names.add(name);
+  }
+  return names;
 }
 
 function updateLibrary(root, mutate) {
