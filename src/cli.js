@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { buildSkillLibrary, initSkillLibrary, readSkillLibrary, validateSkillLibrary } from './library.js';
 import { exportSkill, reexportSkill, unexportSkill } from './export.js';
 import { importSkill, resolveSkill } from './import.js';
 
-const VERSION = '2.0.0';
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 function help() {
   console.log(`skillshop v${VERSION} — build and consume portable skill libraries
@@ -46,7 +47,9 @@ async function main(argv) {
     const result = from
       ? reexportSkill({ specifier: args[0], from, importedSpecifier: flag(args, '--skill') || args[0] })
       : exportSkill({ specifier: args[0], source: args[1] });
-    console.log(`${result.specifier} -> ${result.source}`);
+    console.log(result.kind === 'import'
+      ? `${result.specifier} -> ${result.from}#${result.importedSpecifier}`
+      : `${result.specifier} -> ${result.source}`);
     return;
   }
   if (command === 'unexport') {
