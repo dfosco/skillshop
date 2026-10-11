@@ -392,3 +392,44 @@ test('resolves legacy main extension and directory fallbacks before exporting th
     }
   }
 });
+
+
+test('rejects local skill sources under npm-excluded directories', () => {
+  const dir = fixture();
+  try {
+    const source = path.join(dir, 'node_modules', 'local-skill');
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(
+      path.join(source, 'SKILL.md'),
+      '---\nname: local-skill\ndescription: Local\nmetadata:\n  author: Test\n  version: "1"\n---\n',
+    );
+
+    assert.throws(
+      () => exportSkill({ root: dir, specifier: 'skill:local', source: './node_modules/local-skill' }),
+      /npm-excluded directory/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('canonicalizes a symlinked package root before preserving its legacy entry', () => {
+  const real = fixture();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-root-link-'));
+  const linked = path.join(parent, 'library');
+  try {
+    const pkgPath = path.join(real, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    delete pkg.exports;
+    fs.writeFileSync(path.join(real, 'index.js'), 'module.exports = {};\n');
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+    fs.symlinkSync(real, linked, 'dir');
+
+    exportSkill({ root: linked, specifier: 'skill:demo', source: './skills/demo' });
+    const built = JSON.parse(fs.readFileSync(pkgPath));
+    assert.equal(built.exports['.'], './index.js');
+  } finally {
+    fs.rmSync(real, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
