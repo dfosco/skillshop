@@ -303,3 +303,54 @@ test('rejects in-package symlink skill sources that npm would omit', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('normalizes bare legacy main values into valid root export targets', () => {
+  const dir = fixture();
+  try {
+    const pkgPath = path.join(dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    delete pkg.exports;
+    pkg.main = 'dist/index.js';
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    const built = JSON.parse(fs.readFileSync(pkgPath));
+    assert.equal(built.exports['.'], './dist/index.js');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rejects symlinks anywhere inside an exported skill directory', () => {
+  const dir = fixture();
+  try {
+    const manifestPath = path.join(dir, 'skills', 'demo', 'SKILL.md');
+    const realManifest = path.join(dir, 'skills', 'demo', 'REAL-SKILL.md');
+    fs.renameSync(manifestPath, realManifest);
+    fs.symlinkSync(realManifest, manifestPath);
+
+    assert.throws(
+      () => exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' }),
+      /must not contain symlinks/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rejects local skill source paths with npm glob metacharacters', () => {
+  const dir = fixture();
+  try {
+    const original = path.join(dir, 'skills', 'demo');
+    const special = path.join(dir, 'skills', 'demo[1]');
+    fs.renameSync(original, special);
+
+    assert.throws(
+      () => exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo[1]' }),
+      /npm glob metacharacters/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
