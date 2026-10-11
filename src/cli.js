@@ -2,7 +2,7 @@
 
 import path from 'node:path';
 import { buildSkillLibrary, initSkillLibrary, readSkillLibrary, validateSkillLibrary } from './library.js';
-import { exportSkill, unexportSkill } from './export.js';
+import { exportSkill, reexportSkill, unexportSkill } from './export.js';
 import { importSkill, resolveSkill } from './import.js';
 
 const VERSION = '2.0.0';
@@ -13,6 +13,7 @@ function help() {
 Usage:
   skillshop init
   skillshop export skill:<name> <directory>
+  skillshop export skill:<name> --from <package> [--skill skill:<source-name>]
   skillshop unexport skill:<name>
   skillshop list
   skillshop validate
@@ -40,8 +41,11 @@ async function main(argv) {
     return;
   }
   if (command === 'export') {
-    if (args.length < 2) throw new Error('Usage: skillshop export skill:<name> <directory>');
-    const result = exportSkill({ specifier: args[0], source: args[1] });
+    if (args.length < 2) throw new Error('Usage: skillshop export skill:<name> <directory> | --from <package> [--skill skill:<source-name>]');
+    const from = flag(args, '--from');
+    const result = from
+      ? reexportSkill({ specifier: args[0], from, importedSpecifier: flag(args, '--skill') || args[0] })
+      : exportSkill({ specifier: args[0], source: args[1] });
     console.log(`${result.specifier} -> ${result.source}`);
     return;
   }
@@ -52,7 +56,9 @@ async function main(argv) {
   }
   if (command === 'list') {
     const library = readSkillLibrary(process.cwd(), { required: true });
-    for (const [specifier, source] of Object.entries(library.exports)) console.log(`${specifier} -> ${source}`);
+    for (const [specifier, source] of Object.entries(library.exports)) {
+      console.log(typeof source === 'string' ? `${specifier} -> ${source}` : `${specifier} -> ${source.from}#${source.skill}`);
+    }
     return;
   }
   if (command === 'validate') {
