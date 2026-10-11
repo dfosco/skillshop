@@ -7,30 +7,28 @@ export const SKILLSHOP_MANIFEST_FILE = 'skillshop.manifest.js';
 export const SKILLSHOP_SCHEMA_VERSION = 1;
 
 function readJson(file) {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`Cannot read ${file}: ${error.message}`);
-  }
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (error) { throw new Error(`Cannot read ${file}: ${error.message}`); }
 }
 
-function packageFile(root) {
-  return path.join(path.resolve(root), 'package.json');
-}
+function packageFile(root) { return path.join(path.resolve(root), 'package.json'); }
+function libraryFile(root) { return path.join(path.resolve(root), SKILLSHOP_LIBRARY_FILE); }
 
-function libraryFile(root) {
-  return path.join(path.resolve(root), SKILLSHOP_LIBRARY_FILE);
-}
-
-function normalizeSource(source) {
+function normalizeLocalSource(source) {
   if (typeof source !== 'string' || !source.trim()) throw new Error('skill source must be a nonempty relative path');
   const raw = source.trim().replaceAll('\\', '/');
   if (path.posix.isAbsolute(raw)) throw new Error('skill source must be relative to the library package');
   const normalized = path.posix.normalize(raw.replace(/^\.\//, ''));
-  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
-    throw new Error('skill source must stay inside the library package');
-  }
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) throw new Error('skill source must stay inside the library package');
   return `./${normalized}`;
+}
+
+function normalizeTarget(target, exportedSpecifier) {
+  if (typeof target === 'string') return normalizeLocalSource(target);
+  if (!target || typeof target !== 'object' || Array.isArray(target)) throw new Error(`Invalid export target for ${exportedSpecifier}`);
+  if (typeof target.from !== 'string' || !target.from.trim()) throw new Error(`Imported export ${exportedSpecifier} needs a package in "from"`);
+  const importedSkill = normalizeSkillSpecifier(target.skill || exportedSpecifier);
+  return { from: target.from.trim(), skill: importedSkill };
 }
 
 function inside(root, candidate) {
@@ -43,15 +41,14 @@ export function resolveLocalSkill(root, specifier, library = readSkillLibrary(ro
   const normalized = normalizeSkillSpecifier(specifier);
   const source = library.exports[normalized];
   if (!source) throw new Error(`Skill ${normalized} is not exported by this library`);
+  if (typeof source !== 'string') throw new Error(`Skill ${normalized} is re-exported from ${source.from}, not stored locally`);
   const sourceDir = path.resolve(packageRoot, source);
-  if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
-    throw new Error(`Skill ${normalized} source directory does not exist: ${source}`);
-  }
+  if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) throw new Error(`Skill ${normalized} source directory does not exist: ${source}`);
   const realSource = fs.realpathSync(sourceDir);
   if (!inside(packageRoot, realSource)) throw new Error(`Skill ${normalized} source escapes the library package`);
   const manifestPath = path.join(realSource, 'SKILL.md');
   if (!fs.existsSync(manifestPath)) throw new Error(`Skill ${normalized} is missing SKILL.md`);
-  return Object.freeze({ ...parseSkillSpecifier(normalized), source, sourceDir: realSource, manifestPath });
+  return Object.freeze({ ...parseSkillSpecifier(normalized), kind: 'local', source, sourceDir: realSource, manifestPath });
 }
 
 export function readSkillLibrary(root = process.cwd(), { required = false } = {}) {
@@ -61,21 +58,18 @@ export function readSkillLibrary(root = process.cwd(), { required = false } = {}
     return { schemaVersion: SKILLSHOP_SCHEMA_VERSION, exports: {} };
   }
   const raw = readJson(file);
-  if (raw?.schemaVersion !== SKILLSHOP_SCHEMA_VERSION || !raw.exports || Array.isArray(raw.exports) || typeof raw.exports !== 'object') {
-    throw new Error(`${file} is not a supported Skillshop library`);
-  }
+  if (raw?.schemaVersion !== SKILLSHOP_SCHEMA_VERSION || !raw.exports || Array.isArray(raw.exports) || typeof raw.exports !== 'object') throw new Error(`${file} is not a supported Skillshop library`);
   const exports = {};
-  for (const [specifier, source] of Object.entries(raw.exports)) {
+  for (const [specifier, target] of Object.entries(raw.exports)) {
     const normalized = normalizeSkillSpecifier(specifier);
     if (normalized !== specifier) throw new Error(`Skill export must use canonical specifier ${normalized}`);
-    exports[normalized] = normalizeSource(source);
+    exports[normalized] = normalizeTarget(target, normalized);
   }
   return { schemaVersion: SKILLSHOP_SCHEMA_VERSION, exports };
 }
 
 export function writeSkillLibrary(root, library) {
-  const packageRoot = path.resolve(root);
-  const file = libraryFile(packageRoot);
+  const file = libraryFile(root);
   const stable = {
     schemaVersion: SKILLSHOP_SCHEMA_VERSION,
     exports: Object.fromEntries(Object.entries(library.exports || {}).sort(([a], [b]) => a.localeCompare(b))),
@@ -92,20 +86,40 @@ export function initSkillLibrary(root = process.cwd()) {
   return readSkillLibrary(packageRoot, { required: true });
 }
 
+function dependencyNames(pkg) {
+  return new Set(Object.keys({ ...(pkg.dependencies || {}), ...(pkg.optionalDependencies || {}), ...(pkg.peerDependencies || {}) }));
+}
+
+function validateExports(packageRoot, pkg, library) {
+  const dependencies = dependencyNames(pkg);
+  return Object.entries(library.exports).map(([specifier, target]) => {
+    if (typeof target === 'string') return resolveLocalSkill(packageRoot, specifier, library);
+    if (!dependencies.has(target.from)) throw new Error(`Re-export ${specifier} requires ${target.from} in dependencies, optionalDependencies, or peerDependencies`);
+    return Object.freeze({ ...parseSkillSpecifier(specifier), kind: 'import', from: target.from, importedSpecifier: target.skill });
+  });
+}
+
 function manifestSource(packageName, library) {
-  const entries = Object.entries(library.exports).sort(([a], [b]) => a.localeCompare(b));
-  const skills = entries.map(([specifier, source]) => {
-    const directory = source.endsWith('/') ? source : `${source}/`;
-    return `  ${JSON.stringify(specifier)}: new URL(${JSON.stringify(directory)}, import.meta.url).href,`;
+  const importedPackages = [...new Set(
+    Object.values(library.exports)
+      .filter((target) => typeof target === 'object')
+      .map((target) => target.from),
+  )].sort();
+  const aliases = new Map(importedPackages.map((name, index) => [name, `library${index}`]));
+  const imports = importedPackages.map((name) => `import ${aliases.get(name)} from ${JSON.stringify(`${name}/skillshop`)};`).join('\n');
+  const skills = Object.entries(library.exports).sort(([a], [b]) => a.localeCompare(b)).map(([specifier, target]) => {
+    if (typeof target === 'string') {
+      const directory = target.endsWith('/') ? target : `${target}/`;
+      return `  ${JSON.stringify(specifier)}: new URL(${JSON.stringify(directory)}, import.meta.url).href,`;
+    }
+    return `  ${JSON.stringify(specifier)}: ${aliases.get(target.from)}.skills[${JSON.stringify(target.skill)}],`;
   }).join('\n');
-  return `// Generated by Skillshop. Do not edit by hand.\nconst skills = Object.freeze({\n${skills}\n});\n\nexport default Object.freeze({\n  schemaVersion: ${SKILLSHOP_SCHEMA_VERSION},\n  packageName: ${JSON.stringify(packageName)},\n  skills,\n});\n`;
+  return `// Generated by Skillshop. Do not edit by hand.\n${imports}${imports ? '\n\n' : ''}const skills = Object.freeze({\n${skills}\n});\n\nexport default Object.freeze({\n  schemaVersion: ${SKILLSHOP_SCHEMA_VERSION},\n  packageName: ${JSON.stringify(packageName)},\n  skills,\n});\n`;
 }
 
 function mergePackageExports(pkg) {
   if (pkg.exports == null) return { './skillshop': `./${SKILLSHOP_MANIFEST_FILE}` };
-  if (typeof pkg.exports !== 'object' || Array.isArray(pkg.exports)) {
-    throw new Error('package.json exports must be an object before Skillshop can add ./skillshop');
-  }
+  if (typeof pkg.exports !== 'object' || Array.isArray(pkg.exports)) throw new Error('package.json exports must be an object before Skillshop can add ./skillshop');
   return { ...pkg.exports, './skillshop': `./${SKILLSHOP_MANIFEST_FILE}` };
 }
 
@@ -116,7 +130,7 @@ export function validateSkillLibrary(root = process.cwd()) {
   const pkg = readJson(pkgPath);
   if (typeof pkg.name !== 'string' || !pkg.name.trim()) throw new Error('package.json must have a package name');
   const library = readSkillLibrary(packageRoot, { required: true });
-  const skills = Object.keys(library.exports).map((specifier) => resolveLocalSkill(packageRoot, specifier, library));
+  const skills = validateExports(packageRoot, pkg, library);
   return { packageName: pkg.name, library, skills };
 }
 
@@ -130,10 +144,15 @@ export function buildSkillLibrary(root = process.cwd()) {
   const pkg = readJson(pkgPath);
   pkg.exports = mergePackageExports(pkg);
   if (Array.isArray(pkg.files)) {
-    const files = new Set(pkg.files);
-    files.add(SKILLSHOP_MANIFEST_FILE);
-    for (const skill of skills) files.add(skill.source.replace(/^\.\//, '').replace(/\/$/, ''));
-    pkg.files = [...files];
+    const previousManaged = Array.isArray(pkg.skillshop?.managedFiles) ? pkg.skillshop.managedFiles : [];
+    const managedFiles = [
+      SKILLSHOP_MANIFEST_FILE,
+      ...skills
+        .filter((skill) => skill.kind === 'local')
+        .map((skill) => skill.source.replace(/^\.\//, '').replace(/\/$/, '')),
+    ];
+    pkg.files = [...new Set([...pkg.files.filter((file) => !previousManaged.includes(file)), ...managedFiles])];
+    pkg.skillshop = { ...(pkg.skillshop || {}), schemaVersion: SKILLSHOP_SCHEMA_VERSION, managedFiles };
   }
   fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
   return { packageName, manifestPath, skills };
