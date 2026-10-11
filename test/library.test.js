@@ -92,3 +92,30 @@ test('CLI builds and consumes skill:name exports', () => {
     fs.rmSync(consumer, { recursive: true, force: true });
   }
 });
+
+
+test('re-exports skills from another library without copying their source', async () => {
+  const upstream = fixture();
+  const aggregate = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-aggregate-'));
+  try {
+    exportSkill({ root: upstream, specifier: 'skill:demo', source: './skills/demo' });
+    fs.writeFileSync(path.join(aggregate, 'package.json'), JSON.stringify({
+      name: '@fixture/aggregate', type: 'module', dependencies: { '@fixture/library': 'file:../library' }, files: []
+    }, null, 2));
+    const scoped = path.join(aggregate, 'node_modules', '@fixture');
+    fs.mkdirSync(scoped, { recursive: true });
+    fs.symlinkSync(upstream, path.join(scoped, 'library'), 'dir');
+    const { reexportSkill } = await import('../src/export.js');
+    reexportSkill({ root: aggregate, specifier: 'skill:demo', from: '@fixture/library' });
+    const resolved = await resolveSkill({ library: aggregate, specifier: 'skill:demo' });
+    assert.equal(resolved.packageName, '@fixture/aggregate');
+    assert.equal(
+      fs.readFileSync(resolved.manifestPath, 'utf8'),
+      fs.readFileSync(path.join(upstream, 'skills', 'demo', 'SKILL.md'), 'utf8'),
+    );
+    assert.equal(fs.existsSync(path.join(aggregate, 'skills', 'demo')), false);
+  } finally {
+    fs.rmSync(upstream, { recursive: true, force: true });
+    fs.rmSync(aggregate, { recursive: true, force: true });
+  }
+});
