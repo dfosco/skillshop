@@ -207,8 +207,13 @@ test('preserves main and implicit index root exports when adding ./skillshop', (
       const pkgPath = path.join(dir, 'package.json');
       const pkg = JSON.parse(fs.readFileSync(pkgPath));
       delete pkg.exports;
-      if (mode === 'main') pkg.main = './src/main.js';
-      else fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = {};\n');
+      if (mode === 'main') {
+        pkg.main = './src/main.js';
+        fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'src', 'main.js'), 'export default {};\n');
+      } else {
+        fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = {};\n');
+      }
       fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
 
       exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
@@ -312,6 +317,8 @@ test('normalizes bare legacy main values into valid root export targets', () => 
     const pkg = JSON.parse(fs.readFileSync(pkgPath));
     delete pkg.exports;
     pkg.main = 'dist/index.js';
+    fs.mkdirSync(path.join(dir, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'dist', 'index.js'), 'module.exports = {};\n');
     fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
 
     exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
@@ -352,5 +359,36 @@ test('rejects local skill source paths with npm glob metacharacters', () => {
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('resolves legacy main extension and directory fallbacks before exporting the root', () => {
+  for (const mode of ['extension', 'directory', 'implicit-json']) {
+    const dir = fixture();
+    try {
+      const pkgPath = path.join(dir, 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgPath));
+      delete pkg.exports;
+      delete pkg.main;
+
+      if (mode === 'extension' || mode === 'directory') {
+        fs.mkdirSync(path.join(dir, 'dist'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'dist', 'index.js'), 'module.exports = {};\n');
+        pkg.main = mode === 'extension' ? 'dist/index' : 'dist';
+      } else {
+        fs.writeFileSync(path.join(dir, 'index.json'), '{}\n');
+      }
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+
+      exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+      const built = JSON.parse(fs.readFileSync(pkgPath));
+      assert.equal(
+        built.exports['.'],
+        mode === 'implicit-json' ? './index.json' : './dist/index.js',
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
