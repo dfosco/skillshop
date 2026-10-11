@@ -9,7 +9,7 @@ description: >-
   Clips work. Do not use for unrelated recurring reports or monitoring.
 metadata:
   author: Daniel Fosco
-  version: "2026.10.11"
+  version: "2026.10.11.1"
 ---
 
 # Loopz
