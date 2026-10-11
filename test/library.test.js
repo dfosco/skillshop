@@ -198,3 +198,73 @@ test('encodes URL delimiters in local skill directory names', async () => {
     assert.equal(resolved.sourceDir, fs.realpathSync(special) + path.sep);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+
+test('preserves main and implicit index root exports when adding ./skillshop', () => {
+  for (const mode of ['main', 'index']) {
+    const dir = fixture();
+    try {
+      const pkgPath = path.join(dir, 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgPath));
+      delete pkg.exports;
+      if (mode === 'main') pkg.main = './src/main.js';
+      else fs.writeFileSync(path.join(dir, 'index.js'), 'module.exports = {};\n');
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+
+      exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+      const built = JSON.parse(fs.readFileSync(pkgPath));
+      assert.equal(built.exports['.'], mode === 'main' ? './src/main.js' : './index.js');
+      assert.equal(built.exports['./skillshop'], './skillshop.manifest.mjs');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('failed rebuilds restore the source, generated manifest, and package metadata', () => {
+  const dir = fixture();
+  try {
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    const libraryPath = path.join(dir, 'skillshop.library.json');
+    const manifestPath = path.join(dir, 'skillshop.manifest.mjs');
+    const pkgPath = path.join(dir, 'package.json');
+    const beforeLibrary = fs.readFileSync(libraryPath, 'utf8');
+    const beforeManifest = fs.readFileSync(manifestPath, 'utf8');
+
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    pkg.exports = { import: './index.js', './bad': './bad.js' };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+    const brokenPackage = fs.readFileSync(pkgPath, 'utf8');
+
+    assert.throws(
+      () => unexportSkill({ root: dir, specifier: 'skill:demo' }),
+      /mixes subpaths and conditions/,
+    );
+    assert.equal(fs.readFileSync(libraryPath, 'utf8'), beforeLibrary);
+    assert.equal(fs.readFileSync(manifestPath, 'utf8'), beforeManifest);
+    assert.equal(fs.readFileSync(pkgPath, 'utf8'), brokenPackage);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('does not claim user-authored package files as Skillshop-managed', () => {
+  const dir = fixture();
+  try {
+    const pkgPath = path.join(dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    pkg.files.push('skills/demo');
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    let built = JSON.parse(fs.readFileSync(pkgPath));
+    assert.ok(built.files.includes('skills/demo'));
+    assert.ok(!built.skillshop.managedFiles.includes('skills/demo'));
+
+    unexportSkill({ root: dir, specifier: 'skill:demo' });
+    built = JSON.parse(fs.readFileSync(pkgPath));
+    assert.ok(built.files.includes('skills/demo'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
