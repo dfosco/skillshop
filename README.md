@@ -2,7 +2,7 @@
 
 `skillshop` is a registry and CLI for installing reusable agent skills into a project. Registry skills may live locally in `skills-content/` or be imported as package-backed skill descriptors, similar to importing components from a library. It tracks the skills it manages in `.skillshop-lock` without adopting or overwriting unrelated skill directories.
 
-The registry is hand-maintained. `metadata.author` records the original author, not an installer or ownership boundary. Canonical external skills can be imported by `src/skill-registry.js`; Skillshop currently imports `clips` and `loopz` from `@dfosco/clips/skills` instead of duplicating their `SKILL.md` source. You can adapt the registry and installed copies to your needs. Explicit installs and updates replace installed copies, including local edits.
+The registry is hand-maintained. `metadata.author` records the original author, not an installer or ownership boundary. Canonical external skills are composed in `skills-content/imports.js`; Skillshop currently imports `clips` and `loopz` from `@dfosco/clips/skills` instead of duplicating their `SKILL.md` source. You can adapt the registry and installed copies to your needs. Explicit installs and updates replace installed copies, including local edits.
 
 Other skill installers can use the same directories. skillshop does not inspect their lockfiles or manage their updates. Name collisions are yours to resolve: local installs refuse an existing unlisted destination, while explicit global installs replace the same name in the configured paths.
 
@@ -151,9 +151,9 @@ For example, Clips exposes:
 import { clipsSkill, loopzSkill } from '@dfosco/clips/skills';
 ```
 
-Each descriptor points at the canonical packaged skill directory. Skillshop's
-`src/skill-registry.js` imports those descriptors and combines them with the
-local `skills-content/` registry. Installation, metadata repair, global installs,
+Each descriptor points at the canonical packaged skill directory. `skills-content/imports.js`
+is the composition root that imports those library components; the generic
+`src/skill-registry.js` combines them with the local `skills-content/` registry. Installation, metadata repair, global installs,
 and project updates then use the same source abstraction regardless of where the
 skill originated.
 
