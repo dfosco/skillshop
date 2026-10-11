@@ -10,6 +10,17 @@ export function exportSkill({ root = process.cwd(), specifier, source }) {
   return buildSkillLibrary(root).skills.find((skill) => skill.specifier === normalized);
 }
 
+export function reexportSkill({ root = process.cwd(), specifier, from, importedSpecifier = specifier }) {
+  const normalized = normalizeSkillSpecifier(specifier);
+  const imported = normalizeSkillSpecifier(importedSpecifier);
+  if (typeof from !== 'string' || !from.trim()) throw new Error('from package is required');
+  initSkillLibrary(root);
+  const library = readSkillLibrary(root, { required: true });
+  library.exports[normalized] = { from: from.trim(), skill: imported };
+  writeSkillLibrary(root, library);
+  return buildSkillLibrary(root).skills.find((skill) => skill.specifier === normalized);
+}
+
 export function unexportSkill({ root = process.cwd(), specifier }) {
   const normalized = normalizeSkillSpecifier(specifier);
   const library = readSkillLibrary(root, { required: true });
