@@ -44,7 +44,7 @@ A library can also re-export another library's skill without copying its source:
 }
 ```
 
-The upstream package must be a runtime dependency, optional dependency, or peer dependency so the generated manifest can compose its standard `<package>/skillshop` export.
+The upstream package must be a runtime dependency or a non-optional peer dependency so the generated manifest can safely load its standard `<package>/skillshop` export.
 
 ## CLI
 
