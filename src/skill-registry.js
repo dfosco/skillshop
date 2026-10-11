@@ -1,11 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { clipsSkill, loopzSkill } from '@dfosco/clips/skills';
+import { importedSkills } from '../skills-content/imports.js';
 
-const importedDescriptors = [
-  ['@dfosco/clips', clipsSkill],
-  ['@dfosco/clips', loopzSkill],
-];
+const importedDescriptors = importedSkills.map(({ packageName, skill }) => [packageName, skill]);
 
 function importedSource(packageName, descriptor) {
   if (!descriptor || typeof descriptor !== 'object') {
