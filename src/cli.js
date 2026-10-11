@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { AgentsInstructionsError, applyInstructions, applyLocalFragments, composeAgentsInstructions } from './agents-instructions.js';
+import { resolveSkillSource, skillSources } from './skill-registry.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillsContentRoot = path.join(packageRoot, 'skills-content');
@@ -60,12 +61,14 @@ function validateSkillName(name) {
 
 function skillMetadata(name) {
   validateSkillName(name);
-  const sourceDir = path.join(skillsContentRoot, name);
-  const manifestPath = path.join(sourceDir, 'SKILL.md');
-
-  if (!fs.existsSync(manifestPath)) {
-    throw new CliError(`unknown skill: ${name}`);
+  let source;
+  try {
+    source = resolveSkillSource(name, skillsContentRoot, { required: false });
+  } catch (error) {
+    throw new CliError(error.message);
   }
+  if (!source) throw new CliError(`unknown skill: ${name}`);
+  const { sourceDir, manifestPath } = source;
 
   const lines = fs.readFileSync(manifestPath, 'utf8').split(/\r?\n/);
   if (lines[0] !== '---') {
@@ -92,15 +95,15 @@ function skillMetadata(name) {
     throw new CliError(`${name}/SKILL.md must declare metadata.author and metadata.version`);
   }
 
-  return { name, author, version, sourceDir };
+  return { name, author, version, sourceDir, origin: source.origin, imported: source.imported };
 }
 
 function availableSkills() {
-  return fs.readdirSync(skillsContentRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((name) => fs.existsSync(path.join(skillsContentRoot, name, 'SKILL.md')))
-    .sort();
+  try {
+    return [...skillSources(skillsContentRoot).keys()].sort();
+  } catch (error) {
+    throw new CliError(error.message);
+  }
 }
 
 function printHelp() {
@@ -575,8 +578,14 @@ function manifestParts(contents, label) {
 function repairInstalledManifest(name, entry, manifestPath) {
   const contents = fs.readFileSync(manifestPath, 'utf8');
   const { lines, body, newline } = manifestParts(contents, manifestPath);
-  const sourcePath = path.join(skillsContentRoot, name, 'SKILL.md');
-  const sourceLines = fs.existsSync(sourcePath)
+  let source = null;
+  try {
+    source = resolveSkillSource(name, skillsContentRoot, { required: false });
+  } catch (error) {
+    throw new CliError(error.message);
+  }
+  const sourcePath = source?.manifestPath;
+  const sourceLines = sourcePath && fs.existsSync(sourcePath)
     ? manifestParts(fs.readFileSync(sourcePath, 'utf8'), sourcePath).lines
     : [];
   const sourceField = (key) => sourceLines.find((line) => line.startsWith(`${key}:`))?.slice(key.length + 1).trim();
