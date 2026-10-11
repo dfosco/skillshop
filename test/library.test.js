@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { exportSkill, unexportSkill } from '../src/export.js';
+import { importSkill, resolveSkill } from '../src/import.js';
+import { buildSkillLibrary, readSkillLibrary, validateSkillLibrary } from '../src/library.js';
+import { normalizeSkillSpecifier } from '../src/specifier.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const cli = path.join(root, 'src', 'cli.js');
+
+function fixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-v2-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@fixture/library', type: 'module', files: ['src/'] }, null, 2));
+  const skill = path.join(dir, 'skills', 'demo');
+  fs.mkdirSync(path.join(skill, 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: demo\ndescription: Demo\nmetadata:\n  author: Test\n  version: "1"\n---\n\n# Demo\n');
+  fs.writeFileSync(path.join(skill, 'agents', 'openai.yaml'), 'interface:\n  display_name: Demo\n');
+  return dir;
+}
+
+test('uses skill:name as the canonical portable identifier', () => {
+  assert.equal(normalizeSkillSpecifier('skill:clips'), 'skill:clips');
+  for (const bad of ['clips', 'skill:', 'skill:Bad Name', '../skill:clips']) assert.throws(() => normalizeSkillSpecifier(bad));
+});
+
+test('exports, validates, and builds a package skill library', () => {
+  const dir = fixture();
+  try {
+    const exported = exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    assert.equal(exported.specifier, 'skill:demo');
+    assert.equal(readSkillLibrary(dir, { required: true }).exports['skill:demo'], './skills/demo');
+    assert.equal(validateSkillLibrary(dir).skills.length, 1);
+    const built = buildSkillLibrary(dir);
+    assert.equal(built.packageName, '@fixture/library');
+    assert.ok(fs.existsSync(path.join(dir, 'skillshop.manifest.js')));
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
+    assert.equal(pkg.exports['./skillshop'], './skillshop.manifest.js');
+    assert.ok(pkg.files.includes('skillshop.manifest.js'));
+    assert.ok(pkg.files.includes('skills/demo'));
+    assert.equal(unexportSkill({ root: dir, specifier: 'skill:demo' }), true);
+    assert.deepEqual(readSkillLibrary(dir, { required: true }).exports, {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('resolves and imports a complete skill component from a local library package', async () => {
+  const dir = fixture();
+  const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-consumer-'));
+  try {
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    const resolved = await resolveSkill({ library: dir, specifier: 'skill:demo', cwd: consumer });
+    assert.equal(resolved.packageName, '@fixture/library');
+    assert.ok(resolved.manifestPath.endsWith(path.join('skills', 'demo', 'SKILL.md')));
+    const imported = await importSkill({ library: dir, specifier: 'skill:demo', targetDir: '.agents/skills/demo', cwd: consumer });
+    assert.ok(fs.existsSync(imported.manifestPath));
+    assert.equal(fs.readFileSync(path.join(consumer, '.agents', 'skills', 'demo', 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(dir, 'skills', 'demo', 'SKILL.md'), 'utf8'));
+    assert.ok(fs.existsSync(path.join(consumer, '.agents', 'skills', 'demo', 'agents', 'openai.yaml')));
+    await assert.rejects(() => importSkill({ library: dir, specifier: 'skill:demo', targetDir: '.agents/skills/demo', cwd: consumer }), /Target already exists/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(consumer, { recursive: true, force: true });
+  }
+});
+
+test('rejects exported sources outside the package', () => {
+  const dir = fixture();
+  try {
+    assert.throws(() => exportSkill({ root: dir, specifier: 'skill:bad', source: '../outside' }), /inside the library package/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CLI builds and consumes skill:name exports', () => {
+  const dir = fixture();
+  const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-cli-consumer-'));
+  try {
+    execFileSync(process.execPath, [cli, 'init'], { cwd: dir });
+    execFileSync(process.execPath, [cli, 'export', 'skill:demo', './skills/demo'], { cwd: dir });
+    assert.match(execFileSync(process.execPath, [cli, 'list'], { cwd: dir, encoding: 'utf8' }), /skill:demo -> \.\/skills\/demo/);
+    assert.match(execFileSync(process.execPath, [cli, 'validate'], { cwd: dir, encoding: 'utf8' }), /Valid @fixture\/library: 1 skill/);
+    const imported = execFileSync(process.execPath, [cli, 'import', dir, 'skill:demo', '--to', '.agents/skills/demo'], { cwd: consumer, encoding: 'utf8' });
+    assert.match(imported, /skill:demo/);
+    assert.ok(fs.existsSync(path.join(consumer, '.agents', 'skills', 'demo', 'SKILL.md')));
+    const bad = spawnSync(process.execPath, [cli, 'export', 'demo', './skills/demo'], { cwd: dir, encoding: 'utf8' });
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /Expected skill:<name>/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(consumer, { recursive: true, force: true });
+  }
+});
