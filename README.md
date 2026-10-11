@@ -30,6 +30,22 @@ A producer package keeps a source manifest:
 
 This makes a skill library behave like a component package: producers export named components; applications resolve or materialize only the components they choose.
 
+A library can also re-export another library's skill without copying its source:
+
+```json
+{
+  "schemaVersion": 1,
+  "exports": {
+    "skill:clips": {
+      "from": "@dfosco/clips",
+      "skill": "skill:clips"
+    }
+  }
+}
+```
+
+The upstream package must be a runtime dependency, optional dependency, or peer dependency so the generated manifest can compose its standard `<package>/skillshop` export.
+
 ## CLI
 
 Initialize a library:
@@ -43,6 +59,7 @@ Export skills:
 ```bash
 skillshop export skill:clips ./.agents/skills/clips
 skillshop export skill:loopz ./.agents/skills/loopz
+skillshop export skill:clips --from @dfosco/clips
 skillshop list
 skillshop validate
 skillshop build
@@ -62,7 +79,7 @@ skillshop import @dfosco/clips skill:clips --to .agents/skills/clips
 Skillshop exports the builder and consumer capabilities as normal application modules:
 
 ```js
-import { exportSkill, buildSkillLibrary } from 'skillshop/export';
+import { exportSkill, reexportSkill, buildSkillLibrary } from 'skillshop/export';
 import { resolveSkill, importSkill } from 'skillshop/import';
 ```
 
@@ -73,6 +90,12 @@ exportSkill({
   root: process.cwd(),
   specifier: 'skill:clips',
   source: './.agents/skills/clips',
+});
+
+reexportSkill({
+  root: process.cwd(),
+  specifier: 'skill:loopz',
+  from: '@dfosco/clips',
 });
 
 buildSkillLibrary(process.cwd());
@@ -113,5 +136,5 @@ The producer package, a personal library, and an application are separate concer
 
 - **Skillshop** defines the protocol and tooling.
 - **Clips** can export `skill:clips` and `skill:loopz`.
-- **A personal library** can aggregate whatever `skill:*` components its owner wants.
+- **A personal library** can aggregate local skills and re-export `skill:*` components from packages such as Clips without vendoring them.
 - **Hypercanvas** can optionally resolve/import Clips workflow skills for Squads.
