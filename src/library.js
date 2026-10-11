@@ -20,6 +20,9 @@ function normalizeLocalSource(source) {
   if (path.posix.isAbsolute(raw)) throw new Error('skill source must be relative to the library package');
   const normalized = path.posix.normalize(raw.replace(/^\.\//, ''));
   if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) throw new Error('skill source must stay inside the library package');
+  if (/[*?\[\]{}()!]/.test(normalized)) {
+    throw new Error('skill source must not contain npm glob metacharacters');
+  }
   return `./${normalized}`;
 }
 
@@ -36,6 +39,26 @@ function inside(root, candidate) {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
+function assertNoSymlinks(directory, specifier) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const entryPath = path.join(directory, entry.name);
+    const stat = fs.lstatSync(entryPath);
+    if (stat.isSymbolicLink()) {
+      throw new Error(`Skill ${specifier} must not contain symlinks because npm packages omit symbolic links`);
+    }
+    if (stat.isDirectory()) assertNoSymlinks(entryPath, specifier);
+  }
+}
+
+function normalizeLegacyRootExport(value) {
+  const raw = value.trim().replaceAll('\\', '/');
+  if (!raw) return null;
+  if (raw.startsWith('/') || raw === '..' || raw.startsWith('../')) {
+    throw new Error(`package.json main must stay inside the package: ${value}`);
+  }
+  return raw.startsWith('./') ? raw : `./${raw}`;
+}
+
 export function resolveLocalSkill(root, specifier, library = readSkillLibrary(root, { required: true })) {
   const packageRoot = fs.realpathSync(path.resolve(root));
   const normalized = normalizeSkillSpecifier(specifier);
@@ -50,6 +73,7 @@ export function resolveLocalSkill(root, specifier, library = readSkillLibrary(ro
   if (path.normalize(realSource) !== path.normalize(sourceDir)) {
     throw new Error(`Skill ${normalized} source must not use symlinks because npm packages omit symbolic links`);
   }
+  assertNoSymlinks(realSource, normalized);
   const manifestPath = path.join(realSource, 'SKILL.md');
   if (!fs.existsSync(manifestPath)) throw new Error(`Skill ${normalized} is missing SKILL.md`);
   return Object.freeze({ ...parseSkillSpecifier(normalized), kind: 'local', source, sourceDir: realSource, manifestPath });
@@ -133,7 +157,9 @@ function manifestSource(packageName, library) {
 function mergePackageExports(pkg, packageRoot) {
   const skillshopExport = `./${SKILLSHOP_MANIFEST_FILE}`;
   if (pkg.exports == null) {
-    let rootExport = typeof pkg.main === 'string' && pkg.main.trim() ? pkg.main.trim() : null;
+    let rootExport = typeof pkg.main === 'string' && pkg.main.trim()
+      ? normalizeLegacyRootExport(pkg.main)
+      : null;
     if (!rootExport && fs.existsSync(path.join(packageRoot, 'index.js'))) rootExport = './index.js';
     return rootExport ? { '.': rootExport, './skillshop': skillshopExport } : { './skillshop': skillshopExport };
   }
