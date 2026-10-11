@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { AgentsInstructionsError, applyInstructions, applyLocalFragments, composeAgentsInstructions } from './agents-instructions.js';
+import { resolveSkillSource, skillSources } from './skill-registry.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillsContentRoot = path.join(packageRoot, 'skills-content');
@@ -60,12 +61,14 @@ function validateSkillName(name) {
 
 function skillMetadata(name) {
   validateSkillName(name);
-  const sourceDir = path.join(skillsContentRoot, name);
-  const manifestPath = path.join(sourceDir, 'SKILL.md');
-
-  if (!fs.existsSync(manifestPath)) {
-    throw new CliError(`unknown skill: ${name}`);
+  let source;
+  try {
+    source = resolveSkillSource(name, skillsContentRoot, { required: false });
+  } catch (error) {
+    throw new CliError(error.message);
   }
+  if (!source) throw new CliError(`unknown skill: ${name}`);
+  const { sourceDir, manifestPath } = source;
 
   const lines = fs.readFileSync(manifestPath, 'utf8').split(/\r?\n/);
   if (lines[0] !== '---') {
@@ -92,15 +95,15 @@ function skillMetadata(name) {
     throw new CliError(`${name}/SKILL.md must declare metadata.author and metadata.version`);
   }
 
-  return { name, author, version, sourceDir };
+  return { name, author, version, sourceDir, origin: source.origin, imported: source.imported };
 }
 
 function availableSkills() {
-  return fs.readdirSync(skillsContentRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((name) => fs.existsSync(path.join(skillsContentRoot, name, 'SKILL.md')))
-    .sort();
+  try {
+    return [...skillSources(skillsContentRoot).keys()].sort();
+  } catch (error) {
+    throw new CliError(error.message);
+  }
 }
 
 function printHelp() {
@@ -117,7 +120,7 @@ function printHelp() {
   skillshop migrate [root ...]
   skillshop list
 
-Install, uninstall, and update skills from the local registry.
+Install, uninstall, and update skills from local and imported registry sources.
 
 Options:
   -g, --global             Use configured system skill directories without a project lockfile
@@ -572,11 +575,35 @@ function manifestParts(contents, label) {
   };
 }
 
+function topLevelFieldBlock(lines, key) {
+  const start = lines.findIndex((line) => line.startsWith(`${key}:`));
+  if (start === -1) return { start: -1, end: -1, lines: [] };
+  let end = start + 1;
+  while (end < lines.length && (lines[end] === '' || /^\s+/.test(lines[end]))) end += 1;
+  return { start, end, lines: lines.slice(start, end) };
+}
+
+function descriptionBlockIsUsable(block) {
+  if (!block.lines.length) return false;
+  const value = block.lines[0].slice('description:'.length).trim();
+  if (!value || ['""', "''", 'null', '~'].includes(value)) return false;
+  if (/^[>|][+-]?\d?$/.test(value)) {
+    return block.lines.slice(1).some((line) => /^\s+\S/.test(line));
+  }
+  return true;
+}
+
 function repairInstalledManifest(name, entry, manifestPath) {
   const contents = fs.readFileSync(manifestPath, 'utf8');
   const { lines, body, newline } = manifestParts(contents, manifestPath);
-  const sourcePath = path.join(skillsContentRoot, name, 'SKILL.md');
-  const sourceLines = fs.existsSync(sourcePath)
+  let source = null;
+  try {
+    source = resolveSkillSource(name, skillsContentRoot, { required: false });
+  } catch (error) {
+    throw new CliError(error.message);
+  }
+  const sourcePath = source?.manifestPath;
+  const sourceLines = sourcePath && fs.existsSync(sourcePath)
     ? manifestParts(fs.readFileSync(sourcePath, 'utf8'), sourcePath).lines
     : [];
   const sourceField = (key) => sourceLines.find((line) => line.startsWith(`${key}:`))?.slice(key.length + 1).trim();
@@ -587,11 +614,19 @@ function repairInstalledManifest(name, entry, manifestPath) {
     else if (unquote(lines[index].slice(key.length + 1)) !== unquote(value)) lines[index] = replacement;
   };
   setField('name', JSON.stringify(name));
-  const description = lines.find((line) => line.startsWith('description:'))?.slice(12).trim();
-  if (!description || ['""', "''", 'null', '~'].includes(description)) {
-    const fallback = sourceField('description');
-    if (!fallback) throw new CliError(`cannot restore description for ${manifestPath}`);
-    setField('description', fallback);
+
+  const installedDescription = topLevelFieldBlock(lines, 'description');
+  if (!descriptionBlockIsUsable(installedDescription)) {
+    const sourceDescription = topLevelFieldBlock(sourceLines, 'description');
+    if (!descriptionBlockIsUsable(sourceDescription)) {
+      throw new CliError(`cannot restore description for ${manifestPath}`);
+    }
+    if (installedDescription.start === -1) lines.push(...sourceDescription.lines);
+    else lines.splice(
+      installedDescription.start,
+      installedDescription.end - installedDescription.start,
+      ...sourceDescription.lines,
+    );
   }
 
   let metadataIndex = lines.findIndex((line) => /^metadata:/.test(line));

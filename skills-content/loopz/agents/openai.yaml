@@ -1,4 +1,0 @@
-interface:
-  display_name: "Loopz"
-  short_description: "Continue clips goals until verified complete"
-  default_prompt: "Use $loopz to keep working through the clips goals in this task until they are verified complete."

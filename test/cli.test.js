@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { composeAgentsInstructions } from '../src/agents-instructions.js';
 import { legacyAgentsContent } from '../src/legacy-agents-content.js';
+import { clipsSkill, loopzSkill } from '@dfosco/clips/skills';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = path.join(repositoryRoot, 'src', 'cli.js');
@@ -752,6 +753,52 @@ test('migrates existing lockfile repositories, excludes dependencies, and untrac
     }
   } finally {
     fs.rmSync(searchRoot, { recursive: true, force: true });
+  }
+});
+
+test('imports Clips-owned skills as package components instead of duplicated registry source', () => {
+  assert.equal(clipsSkill.name, 'clips');
+  assert.equal(loopzSkill.name, 'loopz');
+  assert.ok(fs.existsSync(clipsSkill.manifestPath));
+  assert.ok(fs.existsSync(loopzSkill.manifestPath));
+  assert.equal(fs.existsSync(path.join(repositoryRoot, 'skills-content', 'clips', 'SKILL.md')), false);
+  assert.equal(fs.existsSync(path.join(repositoryRoot, 'skills-content', 'loopz', 'SKILL.md')), false);
+
+  const root = createRepository();
+  try {
+    run(root, ['clips']);
+    const installedClips = path.join(root, '.agents', 'skills', 'clips', 'SKILL.md');
+    assert.equal(fs.readFileSync(installedClips, 'utf8'), fs.readFileSync(clipsSkill.manifestPath, 'utf8'));
+
+    run(root, ['loopz']);
+    const installedLoopz = path.join(root, '.agents', 'skills', 'loopz', 'SKILL.md');
+    assert.equal(fs.readFileSync(installedLoopz, 'utf8'), fs.readFileSync(loopzSkill.manifestPath, 'utf8'));
+    assert.equal(
+      fs.readFileSync(path.join(root, '.agents', 'skills', 'loopz', 'agents', 'openai.yaml'), 'utf8'),
+      fs.readFileSync(path.join(loopzSkill.sourceDir, 'agents', 'openai.yaml'), 'utf8'),
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('repairs imported block-scalar descriptions from the canonical library source', () => {
+  const root = createRepository();
+  try {
+    run(root, ['clips']);
+    const manifestPath = path.join(root, '.agents', 'skills', 'clips', 'SKILL.md');
+    const damaged = fs.readFileSync(manifestPath, 'utf8').replace(
+      /description: >-\n(?:  .+\n)+/,
+      'description: >-\n',
+    );
+    fs.writeFileSync(manifestPath, damaged);
+
+    run(root, ['list']);
+    const repaired = fs.readFileSync(manifestPath, 'utf8');
+    assert.match(repaired, /description: >-\n  Plan and track repository work with strategic Clips Lanes,/);
+    assert.ok(repaired.includes('# Clips'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

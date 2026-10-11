@@ -1,7 +1,7 @@
 {
   "name": "skillshop",
   "version": "1.1.0",
-  "description": "Manage bundled agent skills in the current project",
+  "description": "Manage local and imported agent skills in the current project",
   "type": "module",
   "bin": {
     "skillshop": "./src/cli.js",
@@ -17,5 +17,8 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "@dfosco/clips": "github:dfosco/clips#bde6611fd516a02c18a4925cd4858cb7ae3b3f77"
   }
 }
