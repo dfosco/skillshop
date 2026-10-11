@@ -26,7 +26,7 @@ A producer package keeps a source manifest:
 }
 ```
 
-`skillshop build` validates each directory and generates a package-facing `skillshop.manifest.js`. It also adds the standard `./skillshop` package export and, when `package.json#files` is present, ensures the exported skill directories are shipped.
+`skillshop build` validates each directory and generates a package-facing `skillshop.manifest.mjs`. It also adds the standard `./skillshop` package export and, when `package.json#files` is present, ensures the exported skill directories are shipped.
 
 This makes a skill library behave like a component package: producers export named components; applications resolve or materialize only the components they choose.
 
