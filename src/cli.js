@@ -120,7 +120,7 @@ function printHelp() {
   skillshop migrate [root ...]
   skillshop list
 
-Install, uninstall, and update skills from the local registry.
+Install, uninstall, and update skills from local and imported registry sources.
 
 Options:
   -g, --global             Use configured system skill directories without a project lockfile
