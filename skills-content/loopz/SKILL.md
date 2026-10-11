@@ -1,7 +1,7 @@
 ---
 name: loopz
 description: >-
-  Continue scoped Clips goals or tasks autonomously until their outcomes are
+  Continue scoped Clips Lanes, goals, or tasks autonomously until their outcomes are
   verified and accepted or further progress is blocked. Execute or delegate
   dependency-ready work, negotiate task and component contracts, adapt the
   organization when evidence warrants it, and preserve useful handoff state.
@@ -25,11 +25,17 @@ Read the applicable Clips skill and repository instructions. Use Clips for
 record identity, persistence, supported commands, and acceptance. Use Loopz for
 execution and coordination.
 
-Keep the model small: the goal holds the outcome, plan, and architectural
-decisions; each task is an atomic change request before execution and its change
-record afterward; components identify persistent responsibilities and behavioral
-boundaries. Reuse these records. The loop's scope is a selection of them, not a
+Keep the model small: a Lane is the strategic frame across related goals; the
+goal holds one engineering outcome, plan, and architectural decisions; each task
+is an atomic change request before execution and its change record afterward;
+components identify persistent responsibilities and behavioral boundaries. Reuse these records. The loop's scope is a selection of them, not a
 new numbered contract or a duplicate request.
+
+Lanes are intentionally less formal than goals. They provide product direction
+and cross-goal context rather than technical acceptance criteria or evidence.
+Closing a Lane records the product goals achieved, cross-goal decision log,
+system/component overview, and useful product media or screenshots. Goal and task
+acceptance remain the engineering proof.
 
 Use named sections, extensions, and links when additional context helps agents
 negotiate or act. Define the meaning of shared extensions. Introduce another
@@ -54,20 +60,24 @@ supervisor, background job, or future execution service.
 1. Read the current request, prior decisions, and latest user steering. Reuse the
    agreed scope when continuing the same work.
 2. Inspect relevant Clips state with `clips view all` and `clips view <ref>`.
-   Include explicitly requested goals or tasks and existing work that clearly
-   matches the outcome. Do not include unrelated open items. Prefer an
+   If a scoped goal belongs to a Lane, read the Lane for strategic context without
+   automatically adding its sibling goals. If the user explicitly scopes a Lane,
+   its related goals become the orchestration surface. Include explicitly
+   requested goals or tasks and existing work that clearly matches the outcome. Do not include unrelated open items. Prefer an
    in-progress match when candidates represent the same outcome; ask only when
    alternatives imply materially different requested outcomes.
 3. If necessary, create a goal and atomic tasks from the available context.
-   Describe enough scope and observable acceptance to act. Do not return a clear
+   Create or reuse a Lane when the request is a sustained multi-goal product
+   workstream rather than a single engineering outcome. Describe enough scope
+   and observable acceptance to act. Do not return a clear
    implementation request to an intake interview or ask the user to supply the
    breakdown.
 4. Account for explicit checklist items needed for the outcome. Ordinary steps
    remain lists inside a task or the plan. Give independently assignable and
    acceptable work its own task. A planning label does not prohibit tasks.
 5. Announce the selected refs, intended outcomes, material boundaries, and
-   requested delivery endpoint. Distinguish a whole-goal scope from selected
-   tasks. Include ownership, dependencies, and limits when they affect execution.
+   requested delivery endpoint. Distinguish Lane scope, whole-goal scope, and
+   selected tasks. Include ownership, dependencies, and limits when they affect execution.
    Then begin; the announcement is not an approval gate.
 
 Treat user corrections as changes to the existing scope. Refine the route as
@@ -82,7 +92,8 @@ Repeat while actionable work remains:
    verification evidence, and user input. Establish what is complete, active,
    waiting, or contradicted before assigning more work.
 2. **Select.** Choose work that advances the scope and is ready under its actual
-   dependencies. Prefer finishing active work and unblocking others. An open
+   dependencies. For Lane scope, choose among its goals using explicit blockers
+   and current state; Lane membership alone does not impose ordering. Prefer finishing active work and unblocking others. An open
    status alone does not establish readiness.
 3. **Organize.** Execute directly or delegate bounded outcomes. Start independent
    work together when the benefit warrants coordination; continue useful work
@@ -222,7 +233,7 @@ review and polish after the scoped outcome is satisfied.
 ## Resume, wait, and hand off
 
 Keep task status, owners, blockers, results, and evidence current; keep cross-task
-coordination in the goal plan. Use an existing squad log or host handoff for
+coordination in the goal plan and cross-goal strategic context in the Lane. Use an existing squad log or host handoff for
 transient execution context. Preserve only the context needed to resume:
 selected refs, remaining work, material decisions, owners, evidence, blockers,
 in-flight effects, and the next useful action. No separate execution-note
@@ -259,7 +270,15 @@ exceptions, with their true scope.
 For whole-goal work, assess the goal's own outcome and all required tasks against
 the integrated candidate, then record acceptance and close the eligible goal.
 For selected tasks, accept those tasks while leaving the parent goal's remaining
-scope intact. On older CLIs, retain evidence in the task/goal record and describe
+scope intact.
+
+For Lane-scoped work, do not manufacture a Lane acceptance receipt. Reconcile
+the intended product direction with the goals that were completed, superseded,
+or deliberately dropped. Before closing the Lane, write a strategic retrospective:
+a concise summary, decisions made across goals, system overview and components
+worked on, product goals achieved, and product media/screenshots when useful.
+Use `clips lane close`; leave any still-active goals explicit rather than hiding
+them behind Lane closure. On older CLIs, retain evidence in the task/goal record and describe
 the administrative status honestly.
 
 Treat `not_planned` or `duplicate` as successful resolution only when the user
