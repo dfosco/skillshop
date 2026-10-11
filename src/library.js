@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { normalizeSkillSpecifier, parseSkillSpecifier } from './specifier.js';
 
 export const SKILLSHOP_LIBRARY_FILE = 'skillshop.library.json';
@@ -50,13 +51,20 @@ function assertNoSymlinks(directory, specifier) {
   }
 }
 
-function normalizeLegacyRootExport(value) {
-  const raw = value.trim().replaceAll('\\', '/');
-  if (!raw) return null;
-  if (raw.startsWith('/') || raw === '..' || raw.startsWith('../')) {
-    throw new Error(`package.json main must stay inside the package: ${value}`);
+function legacyRootExport(packageRoot) {
+  const requireFromPackage = createRequire(path.join(packageRoot, '__skillshop_resolve__.cjs'));
+  let resolved;
+  try {
+    resolved = requireFromPackage.resolve(packageRoot);
+  } catch {
+    return null;
   }
-  return raw.startsWith('./') ? raw : `./${raw}`;
+  const realResolved = fs.realpathSync(resolved);
+  if (!inside(packageRoot, realResolved)) {
+    throw new Error('package root entry resolves outside the package');
+  }
+  const relative = path.relative(packageRoot, realResolved).split(path.sep).join('/');
+  return relative ? `./${relative}` : null;
 }
 
 export function resolveLocalSkill(root, specifier, library = readSkillLibrary(root, { required: true })) {
@@ -157,11 +165,10 @@ function manifestSource(packageName, library) {
 function mergePackageExports(pkg, packageRoot) {
   const skillshopExport = `./${SKILLSHOP_MANIFEST_FILE}`;
   if (pkg.exports == null) {
-    let rootExport = typeof pkg.main === 'string' && pkg.main.trim()
-      ? normalizeLegacyRootExport(pkg.main)
-      : null;
-    if (!rootExport && fs.existsSync(path.join(packageRoot, 'index.js'))) rootExport = './index.js';
-    return rootExport ? { '.': rootExport, './skillshop': skillshopExport } : { './skillshop': skillshopExport };
+    const rootExport = legacyRootExport(packageRoot);
+    return rootExport
+      ? { '.': rootExport, './skillshop': skillshopExport }
+      : { './skillshop': skillshopExport };
   }
   if (typeof pkg.exports !== 'object' || Array.isArray(pkg.exports)) {
     return { '.': pkg.exports, './skillshop': skillshopExport };
