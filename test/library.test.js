@@ -37,10 +37,10 @@ test('exports, validates, and builds a package skill library', () => {
     assert.equal(validateSkillLibrary(dir).skills.length, 1);
     const built = buildSkillLibrary(dir);
     assert.equal(built.packageName, '@fixture/library');
-    assert.ok(fs.existsSync(path.join(dir, 'skillshop.manifest.js')));
+    assert.ok(fs.existsSync(path.join(dir, 'skillshop.manifest.mjs')));
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json')));
-    assert.equal(pkg.exports['./skillshop'], './skillshop.manifest.js');
-    assert.ok(pkg.files.includes('skillshop.manifest.js'));
+    assert.equal(pkg.exports['./skillshop'], './skillshop.manifest.mjs');
+    assert.ok(pkg.files.includes('skillshop.manifest.mjs'));
     assert.ok(pkg.files.includes('skills/demo'));
     assert.equal(unexportSkill({ root: dir, specifier: 'skill:demo' }), true);
     assert.deepEqual(readSkillLibrary(dir, { required: true }).exports, {});
@@ -130,7 +130,7 @@ test('preserves root package exports while adding the Skillshop subpath', () => 
     exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
     const built = JSON.parse(fs.readFileSync(pkgPath));
     assert.equal(built.exports['.'], './src/index.js');
-    assert.equal(built.exports['./skillshop'], './skillshop.manifest.js');
+    assert.equal(built.exports['./skillshop'], './skillshop.manifest.mjs');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -142,5 +142,59 @@ test('failed exports do not corrupt the library source manifest', () => {
     assert.deepEqual(readSkillLibrary(dir, { required: true }).exports, {});
     assert.throws(() => reexportSkill({ root: dir, specifier: 'skill:upstream', from: '@missing/pkg' }));
     assert.deepEqual(readSkillLibrary(dir, { required: true }).exports, {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test('rejects symlinks that escape directly to the package parent', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-parent-'));
+  const dir = path.join(parent, 'library');
+  try {
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@fixture/escape', type: 'module' }));
+    fs.writeFileSync(path.join(parent, 'SKILL.md'), '# outside\n');
+    fs.mkdirSync(path.join(dir, 'skills'));
+    fs.symlinkSync(parent, path.join(dir, 'skills', 'escape'), 'dir');
+    assert.throws(() => exportSkill({ root: dir, specifier: 'skill:escape', source: './skills/escape' }), /escapes the library package/);
+  } finally { fs.rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('generated manifest works for CommonJS producer packages', async () => {
+  const dir = fixture();
+  try {
+    const pkgPath = path.join(dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    delete pkg.type;
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    assert.ok(fs.existsSync(path.join(dir, 'skillshop.manifest.mjs')));
+    const resolved = await resolveSkill({ library: dir, specifier: 'skill:demo' });
+    assert.ok(resolved.manifestPath.endsWith('SKILL.md'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('re-export sources cannot be optional dependencies', () => {
+  const dir = fixture();
+  try {
+    const pkgPath = path.join(dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    pkg.optionalDependencies = { '@fixture/upstream': '1.0.0' };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+    assert.throws(
+      () => reexportSkill({ root: dir, specifier: 'skill:demo', from: '@fixture/upstream' }),
+      /dependencies or peerDependencies/,
+    );
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('encodes URL delimiters in local skill directory names', async () => {
+  const dir = fixture();
+  try {
+    const original = path.join(dir, 'skills', 'demo');
+    const special = path.join(dir, 'skills', 'demo#v1');
+    fs.renameSync(original, special);
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo#v1' });
+    const resolved = await resolveSkill({ library: dir, specifier: 'skill:demo' });
+    assert.equal(resolved.sourceDir, fs.realpathSync(special) + path.sep);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
