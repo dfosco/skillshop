@@ -24,6 +24,11 @@ function normalizeLocalSource(source) {
   if (/[*?\[\]{}()!]/.test(normalized)) {
     throw new Error('skill source must not contain npm glob metacharacters');
   }
+  const segments = normalized.split('/');
+  const npmExcludedDirectories = new Set(['node_modules', '.git', '.svn', 'CVS']);
+  if (segments.some((segment) => npmExcludedDirectories.has(segment))) {
+    throw new Error('skill source must not live under an npm-excluded directory');
+  }
   return `./${normalized}`;
 }
 
@@ -52,18 +57,19 @@ function assertNoSymlinks(directory, specifier) {
 }
 
 function legacyRootExport(packageRoot) {
-  const requireFromPackage = createRequire(path.join(packageRoot, '__skillshop_resolve__.cjs'));
+  const realRoot = fs.realpathSync(packageRoot);
+  const requireFromPackage = createRequire(path.join(realRoot, '__skillshop_resolve__.cjs'));
   let resolved;
   try {
-    resolved = requireFromPackage.resolve(packageRoot);
+    resolved = requireFromPackage.resolve(realRoot);
   } catch {
     return null;
   }
   const realResolved = fs.realpathSync(resolved);
-  if (!inside(packageRoot, realResolved)) {
+  if (!inside(realRoot, realResolved)) {
     throw new Error('package root entry resolves outside the package');
   }
-  const relative = path.relative(packageRoot, realResolved).split(path.sep).join('/');
+  const relative = path.relative(realRoot, realResolved).split(path.sep).join('/');
   return relative ? `./${relative}` : null;
 }
 
