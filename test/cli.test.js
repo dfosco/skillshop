@@ -782,6 +782,26 @@ test('imports Clips-owned skills as package components instead of duplicated reg
   }
 });
 
+test('repairs imported block-scalar descriptions from the canonical library source', () => {
+  const root = createRepository();
+  try {
+    run(root, ['clips']);
+    const manifestPath = path.join(root, '.agents', 'skills', 'clips', 'SKILL.md');
+    const damaged = fs.readFileSync(manifestPath, 'utf8').replace(
+      /description: >-\n(?:  .+\n)+/,
+      'description: >-\n',
+    );
+    fs.writeFileSync(manifestPath, damaged);
+
+    run(root, ['list']);
+    const repaired = fs.readFileSync(manifestPath, 'utf8');
+    assert.match(repaired, /description: >-\n  Plan and track repository work with strategic Clips Lanes,/);
+    assert.ok(repaired.includes('# Clips'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('every listed registry skill has author and version metadata', () => {
   const root = createRepository();
   const output = run(root, ['list']);
