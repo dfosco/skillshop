@@ -268,3 +268,38 @@ test('does not claim user-authored package files as Skillshop-managed', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('rejects optional peer dependencies for re-exports', () => {
+  const dir = fixture();
+  try {
+    const pkgPath = path.join(dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath));
+    pkg.peerDependencies = { '@fixture/upstream': '1.0.0' };
+    pkg.peerDependenciesMeta = { '@fixture/upstream': { optional: true } };
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+
+    assert.throws(
+      () => reexportSkill({ root: dir, specifier: 'skill:demo', from: '@fixture/upstream' }),
+      /dependencies or peerDependencies/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rejects in-package symlink skill sources that npm would omit', () => {
+  const dir = fixture();
+  try {
+    const target = path.join(dir, 'skills', 'demo');
+    const link = path.join(dir, 'skills', 'linked-demo');
+    fs.symlinkSync(target, link, 'dir');
+
+    assert.throws(
+      () => exportSkill({ root: dir, specifier: 'skill:linked', source: './skills/linked-demo' }),
+      /must not use symlinks/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
