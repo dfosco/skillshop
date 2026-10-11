@@ -39,9 +39,10 @@ function inside(root, candidate) {
 export function resolveLocalSkill(root, specifier, library = readSkillLibrary(root, { required: true })) {
   const packageRoot = fs.realpathSync(path.resolve(root));
   const normalized = normalizeSkillSpecifier(specifier);
-  const source = library.exports[normalized];
-  if (!source) throw new Error(`Skill ${normalized} is not exported by this library`);
-  if (typeof source !== 'string') throw new Error(`Skill ${normalized} is re-exported from ${source.from}, not stored locally`);
+  const target = library.exports[normalized];
+  if (!target) throw new Error(`Skill ${normalized} is not exported by this library`);
+  if (typeof target !== 'string') throw new Error(`Skill ${normalized} is re-exported from ${target.from}, not stored locally`);
+  const source = normalizeLocalSource(target);
   const sourceDir = path.resolve(packageRoot, source);
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) throw new Error(`Skill ${normalized} source directory does not exist: ${source}`);
   const realSource = fs.realpathSync(sourceDir);
@@ -118,9 +119,18 @@ function manifestSource(packageName, library) {
 }
 
 function mergePackageExports(pkg) {
-  if (pkg.exports == null) return { './skillshop': `./${SKILLSHOP_MANIFEST_FILE}` };
-  if (typeof pkg.exports !== 'object' || Array.isArray(pkg.exports)) throw new Error('package.json exports must be an object before Skillshop can add ./skillshop');
-  return { ...pkg.exports, './skillshop': `./${SKILLSHOP_MANIFEST_FILE}` };
+  const skillshopExport = `./${SKILLSHOP_MANIFEST_FILE}`;
+  if (pkg.exports == null) return { './skillshop': skillshopExport };
+  if (typeof pkg.exports !== 'object' || Array.isArray(pkg.exports)) {
+    return { '.': pkg.exports, './skillshop': skillshopExport };
+  }
+  const keys = Object.keys(pkg.exports);
+  const subpaths = keys.filter((key) => key.startsWith('.'));
+  if (subpaths.length && subpaths.length !== keys.length) {
+    throw new Error('package.json exports mixes subpaths and conditions and cannot be extended safely');
+  }
+  if (!subpaths.length) return { '.': pkg.exports, './skillshop': skillshopExport };
+  return { ...pkg.exports, './skillshop': skillshopExport };
 }
 
 export function validateSkillLibrary(root = process.cwd()) {
