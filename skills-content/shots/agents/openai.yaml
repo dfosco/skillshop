@@ -1,4 +1,0 @@
-interface:
-  display_name: "Shots"
-  short_description: "Run shots captures from natural-language requests"
-  default_prompt: "Use $shots to capture the requested screenshots."

@@ -1,24 +1,27 @@
 {
   "name": "skillshop",
-  "version": "1.1.0",
-  "description": "Manage local and imported agent skills in the current project",
+  "version": "2.0.0",
+  "description": "Build, export, resolve, and import portable agent skill libraries",
   "type": "module",
   "bin": {
     "skillshop": "./src/cli.js",
     "skillz": "./src/cli.js"
   },
+  "exports": {
+    ".": "./src/index.js",
+    "./library": "./src/library.js",
+    "./export": "./src/export.js",
+    "./import": "./src/import.js",
+    "./specifier": "./src/specifier.js"
+  },
   "files": [
-    "agents-content/",
     "src/",
-    "skills-content/"
+    "README.md"
   ],
   "scripts": {
     "test": "node --test"
   },
   "engines": {
     "node": ">=18"
-  },
-  "dependencies": {
-    "@dfosco/clips": "github:dfosco/clips#bde6611fd516a02c18a4925cd4858cb7ae3b3f77"
   }
 }

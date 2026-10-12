@@ -1,4 +1,0 @@
-interface:
-  display_name: "Change Review"
-  short_description: "Write and validate semantic CR review evidence"
-  default_prompt: "Use $change-review to prepare or review a Worktop change request."
