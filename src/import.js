@@ -62,16 +62,73 @@ export async function resolveSkill({ library, specifier, cwd = process.cwd() }) 
   });
 }
 
-export async function importSkill({ library, specifier, targetDir, cwd = process.cwd(), overwrite = false }) {
+function listSkillFiles(sourceDir, relative = '') {
+  return fs.readdirSync(path.join(sourceDir, relative), { withFileTypes: true })
+    .flatMap((entry) => {
+      const nested = path.join(relative, entry.name);
+      if (entry.isSymbolicLink()) throw new Error(`Skill source contains an unsafe symlink: ${nested}`);
+      if (entry.isDirectory()) return listSkillFiles(sourceDir, nested);
+      if (!entry.isFile()) throw new Error(`Skill source contains an unsupported file: ${nested}`);
+      return [nested];
+    });
+}
+
+function assertSafeMergeTarget(target, relativeFile) {
+  let current = target;
+  for (const segment of relativeFile.split(path.sep)) {
+    current = path.join(current, segment);
+    if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) {
+      throw new Error(`Cannot merge through a symbolic link: ${current}`);
+    }
+  }
+}
+
+export async function importSkill({
+  library,
+  specifier,
+  targetDir,
+  cwd = process.cwd(),
+  overwrite = false,
+  merge = false,
+}) {
   if (typeof targetDir !== 'string' || !targetDir.trim()) throw new Error('targetDir is required');
+  if (merge && overwrite) throw new Error('merge and overwrite cannot both be enabled');
   const skill = await resolveSkill({ library, specifier, cwd });
   const target = path.resolve(cwd, targetDir);
-  if (fs.existsSync(target) && !overwrite) throw new Error(`Target already exists: ${target}`);
+  const exists = fs.existsSync(target);
+
+  if (exists && merge) {
+    if (!fs.lstatSync(target).isDirectory()) throw new Error(`Merge target is not a directory: ${target}`);
+    let addedFiles = 0;
+    let updatedFiles = 0;
+    for (const relativeFile of listSkillFiles(skill.sourceDir)) {
+      assertSafeMergeTarget(target, relativeFile);
+      const sourceFile = path.join(skill.sourceDir, relativeFile);
+      const destinationFile = path.join(target, relativeFile);
+      if (fs.existsSync(destinationFile)) {
+        if (!fs.lstatSync(destinationFile).isFile()) throw new Error(`Merge target is not a file: ${destinationFile}`);
+        if (fs.readFileSync(sourceFile).equals(fs.readFileSync(destinationFile))) continue;
+        fs.copyFileSync(sourceFile, destinationFile);
+        updatedFiles += 1;
+      } else {
+        fs.mkdirSync(path.dirname(destinationFile), { recursive: true });
+        fs.copyFileSync(sourceFile, destinationFile);
+        addedFiles += 1;
+      }
+    }
+    return { ...skill, targetDir: target, installed: addedFiles > 0, updated: updatedFiles > 0, addedFiles, updatedFiles };
+  }
+
+  if (exists && !overwrite) throw new Error(`Target already exists: ${target}`);
   const temporary = `${target}.skillshop-tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.rmSync(temporary, { recursive: true, force: true });
-  fs.cpSync(skill.sourceDir, temporary, { recursive: true, force: true });
-  if (overwrite) fs.rmSync(target, { recursive: true, force: true });
-  fs.renameSync(temporary, target);
-  return { ...skill, targetDir: target };
+  try {
+    fs.cpSync(skill.sourceDir, temporary, { recursive: true, force: true });
+    if (overwrite) fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(temporary, target);
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+  return { ...skill, targetDir: target, installed: !exists, updated: exists };
 }
