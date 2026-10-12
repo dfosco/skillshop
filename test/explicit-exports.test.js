@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { exportSkill, reexportSkill, unexportSkill } from '../src/export.js';
 import { importSkill, loadSkillLibrary, resolveSkill } from '../src/import.js';
@@ -10,6 +12,7 @@ import {
   buildSkillLibrary,
   initSkillLibrary,
   readSkillLibrary,
+  resolveLocalSkill,
   validateSkillLibrary,
 } from '../src/library.js';
 
@@ -57,6 +60,14 @@ test('skills in .agents/skills are private until explicitly exported', async () 
       'skill:shared': './.agents/skills/shared',
     });
     assert.deepEqual(Object.keys((await loadSkillLibrary(root)).skills), ['skill:shared']);
+    assert.throws(() => resolveLocalSkill(root, 'skill:private'), /not exported/);
+    const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+    const listed = execFileSync(process.execPath, [cli, 'list'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    assert.match(listed, /skill:shared/);
+    assert.doesNotMatch(listed, /skill:private/);
     assert.ok((await resolveSkill({ library: root, specifier: 'skill:shared' })).manifestPath.endsWith('SKILL.md'));
     await assert.rejects(
       () => resolveSkill({ library: root, specifier: 'skill:private' }),
