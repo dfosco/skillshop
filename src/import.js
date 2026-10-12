@@ -6,16 +6,12 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { normalizeSkillSpecifier, parseSkillSpecifier } from './specifier.js';
 import { SKILLSHOP_MANIFEST_FILE, SKILLSHOP_SCHEMA_VERSION } from './library.js';
 
-const manifestFiles = new WeakMap();
-
 async function importManifestFile(file) {
   // Content-based cache keys also invalidate in long-lived consumers when two
   // export changes land within the filesystem timestamp resolution.
   const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const url = `${pathToFileURL(file).href}?skillshop=${digest}`;
-  const manifest = (await import(url)).default;
-  if (manifest && typeof manifest === 'object') manifestFiles.set(manifest, file);
-  return manifest;
+  return (await import(url)).default;
 }
 
 function validatePublishedManifest(manifest, label) {
@@ -46,39 +42,12 @@ export async function loadSkillLibrary(library, { cwd = process.cwd() } = {}) {
   return validatePublishedManifest(await importManifestFile(resolved), value);
 }
 
-async function resolvePublishedSkill(manifest, specifier, cwd, seen) {
+export async function resolveSkill({ library, specifier, cwd = process.cwd() }) {
   const normalized = normalizeSkillSpecifier(specifier);
-  let visited = seen.get(manifest);
-  if (visited?.has(normalized)) throw new Error(`Cyclic skill re-export for ${normalized}`);
-  if (!visited) {
-    visited = new Set();
-    seen.set(manifest, visited);
-  }
-  visited.add(normalized);
-
-  const target = manifest.skills[normalized];
-  if (target && typeof target === 'object' && !Array.isArray(target)
-      && typeof target.from === 'string' && typeof target.skill === 'string') {
-    // Resolve from the declaring package, not the consumer project. Each
-    // traversal reloads the upstream content-addressed manifest so revocations
-    // and redirects are observed even when the aggregator is unchanged.
-    const manifestFile = manifestFiles.get(manifest);
-    const upstream = await loadSkillLibrary(target.from, {
-      cwd: manifestFile ? path.dirname(manifestFile) : cwd,
-    });
-    const resolved = await resolvePublishedSkill(upstream, target.skill, cwd, seen);
-    return Object.freeze({
-      ...parseSkillSpecifier(normalized),
-      packageName: manifest.packageName || null,
-      sourceDir: resolved.sourceDir,
-      manifestPath: resolved.manifestPath,
-    });
-  }
-
-  if (typeof target !== 'string' || !target) {
-    throw new Error(`${normalized} is not exported by ${manifest.packageName || 'the library'}`);
-  }
-  const url = new URL(target);
+  const manifest = await loadSkillLibrary(library, { cwd });
+  const href = manifest.skills[normalized];
+  if (typeof href !== 'string' || !href) throw new Error(`${normalized} is not exported by ${manifest.packageName || 'the library'}`);
+  const url = new URL(href);
   if (url.protocol !== 'file:') throw new Error(`${normalized} does not resolve to a local packaged skill directory`);
   const sourceDir = fileURLToPath(url);
   const manifestPath = path.join(sourceDir, 'SKILL.md');
@@ -91,12 +60,6 @@ async function resolvePublishedSkill(manifest, specifier, cwd, seen) {
     sourceDir,
     manifestPath,
   });
-}
-
-export async function resolveSkill({ library, specifier, cwd = process.cwd() }) {
-  const normalized = normalizeSkillSpecifier(specifier);
-  const manifest = await loadSkillLibrary(library, { cwd });
-  return resolvePublishedSkill(manifest, normalized, cwd, new Map());
 }
 
 export async function importSkill({ library, specifier, targetDir, cwd = process.cwd(), overwrite = false }) {
