@@ -30,6 +30,18 @@ A producer package keeps a source manifest:
 
 This makes a skill library behave like a component package: producers export named components; applications resolve or materialize only the components they choose.
 
+## Explicit export boundary
+
+`skillshop.library.json` is the **only** skill export definition. The `exports` map is an allowlist, not a directory scan. In particular, `.agents/skills/` is just a possible source/install location: a repository can contain any number of valid `SKILL.md` files there without publishing any of them.
+
+- `skillshop init` creates an empty `exports: {}` map; it does not discover or publish skills.
+- `skillshop build` requires that source manifest and generates entries only for explicitly named local exports and re-exports. Missing manifests fail validation; empty manifests publish zero skills.
+- `skillshop resolve` and `skillshop import` reject unlisted `skill:*` names, even when their files are present on disk.
+- `skillshop export` and `skillshop unexport` explicitly change that public surface. Removing an export does not delete the repository's local skill files.
+- Aggregators must also explicitly list every upstream skill they re-export; importing a dependency does not re-export its entire library.
+
+Skillshop only adds **declared local skill directories** to its managed `package.json#files` entries. Its export allowlist governs the Skillshop API, not arbitrary physical file access: if your own package `files` patterns include other private skills, npm may still publish those files. Keep such paths out of broad package globs if they must not ship.
+
 A library can also re-export another library's skill without copying its source:
 
 ```json
