@@ -1,12 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { normalizeSkillSpecifier, parseSkillSpecifier } from './specifier.js';
 import { SKILLSHOP_MANIFEST_FILE, SKILLSHOP_SCHEMA_VERSION } from './library.js';
 
 async function importManifestFile(file) {
-  const url = `${pathToFileURL(file).href}?skillshop=${fs.statSync(file).mtimeMs}`;
+  // Content-based cache keys also invalidate in long-lived consumers when two
+  // export changes land within the filesystem timestamp resolution.
+  const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const url = `${pathToFileURL(file).href}?skillshop=${digest}`;
   return (await import(url)).default;
 }
 
