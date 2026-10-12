@@ -84,7 +84,23 @@ skillshop resolve @dfosco/clips skill:clips
 skillshop import @dfosco/clips skill:clips --to .agents/skills/clips
 ```
 
-`--force` replaces an existing import target.
+`--force` replaces an existing import target. Without `--force`, the CLI does not overwrite an existing skill directory.
+
+**Imports are snapshots:** `importSkill` copies the complete skill directory to the destination. Imported files do not depend on the source package afterward and are never changed or deleted by a later `unexport`. To apply an updated source, the consumer must import it again explicitly.
+
+For applications that update only files owned by a skill while preserving local additions, the SDK also supports `merge: true`:
+
+```js
+const result = await importSkill({
+  library: '/path/to/a/skill-library',
+  specifier: 'skill:clips',
+  targetDir: '.agents/skills/clips',
+  merge: true,
+});
+// result.installed and result.updated indicate newly copied or changed files.
+```
+
+The merge mode overlays source files and leaves unrelated destination files untouched. It is opt-in; the normal import still refuses an existing destination unless `overwrite: true` is set.
 
 ## SDK
 
