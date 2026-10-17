@@ -24,8 +24,8 @@ function fixture() {
 }
 
 test('uses skill:name as the canonical portable identifier', () => {
-  assert.equal(normalizeSkillSpecifier('skill:clips'), 'skill:clips');
-  for (const bad of ['clips', 'skill:', 'skill:Bad Name', '../skill:clips']) assert.throws(() => normalizeSkillSpecifier(bad));
+  assert.equal(normalizeSkillSpecifier('skill:demo'), 'skill:demo');
+  for (const bad of ['demo', 'skill:', 'skill:Bad Name', '../skill:demo']) assert.throws(() => normalizeSkillSpecifier(bad));
 });
 
 test('exports, validates, and builds a package skill library', () => {

@@ -5,8 +5,8 @@ Skillshop is infrastructure for **building and consuming skill libraries**. It i
 A skill is addressed by a portable component specifier:
 
 ```text
-skill:clips
-skill:loopz
+skill:review
+skill:planning
 skill:design-review
 ```
 
@@ -20,8 +20,8 @@ A producer package keeps a source manifest:
 {
   "schemaVersion": 1,
   "exports": {
-    "skill:clips": "./.agents/skills/clips",
-    "skill:loopz": "./.agents/skills/loopz"
+    "skill:review": "./.agents/skills/review",
+    "skill:planning": "./.agents/skills/planning"
   }
 }
 ```
@@ -48,9 +48,9 @@ A library can also re-export another library's skill without copying its source:
 {
   "schemaVersion": 1,
   "exports": {
-    "skill:clips": {
-      "from": "@dfosco/clips",
-      "skill": "skill:clips"
+    "skill:review": {
+      "from": "@example/skill-library",
+      "skill": "skill:review"
     }
   }
 }
@@ -59,6 +59,24 @@ A library can also re-export another library's skill without copying its source:
 The upstream package must be a runtime dependency or a non-optional peer dependency so the generated manifest can safely load its standard `<package>/skillshop` export.
 
 ## CLI
+
+Packages can declare user-level components in `package.json` and use one
+Skillshop lifecycle command to install them during a global npm install:
+
+```json
+{
+  "skillshop": { "userInstall": ["skill:review"] },
+  "scripts": { "postinstall": "skillshop install-user . --if-global" }
+}
+```
+
+`userInstall` accepts only skills exported by that package. The command copies
+them to `~/.agents/skills/<name>`; `--if-global` skips local npm installs. Run
+`skillshop install-user .` directly to install declared skills from a checkout.
+`--to <skills-dir>` selects another destination. Each installation replaces the
+entire skill directory, including local edits and files that are no longer in
+the package. npm's `--ignore-scripts` bypasses the lifecycle command; run it
+directly in that case.
 
 Initialize a library:
 
@@ -69,9 +87,9 @@ skillshop init
 Export skills:
 
 ```bash
-skillshop export skill:clips ./.agents/skills/clips
-skillshop export skill:loopz ./.agents/skills/loopz
-skillshop export skill:clips --from @dfosco/clips
+skillshop export skill:review ./.agents/skills/review
+skillshop export skill:planning ./.agents/skills/planning
+skillshop export skill:review --from @example/skill-library
 skillshop list
 skillshop validate
 skillshop build
@@ -80,8 +98,8 @@ skillshop build
 Consume a skill from an installed package or a local package directory:
 
 ```bash
-skillshop resolve @dfosco/clips skill:clips
-skillshop import @dfosco/clips skill:clips --to .agents/skills/clips
+skillshop resolve @example/skill-library skill:review
+skillshop import @example/skill-library skill:review --to .agents/skills/review
 ```
 
 `--force` replaces an existing import target. Without `--force`, the CLI does not overwrite an existing skill directory.
@@ -93,8 +111,8 @@ For applications that update only files owned by a skill while preserving local 
 ```js
 const result = await importSkill({
   library: '/path/to/a/skill-library',
-  specifier: 'skill:clips',
-  targetDir: '.agents/skills/clips',
+  specifier: 'skill:review',
+  targetDir: '.agents/skills/review',
   merge: true,
 });
 // result.installed and result.updated indicate newly copied or changed files.
@@ -109,6 +127,7 @@ Skillshop exports the builder and consumer capabilities as normal application mo
 ```js
 import { exportSkill, reexportSkill, buildSkillLibrary } from 'skillshop/export';
 import { resolveSkill, importSkill } from 'skillshop/import';
+import { installDeclaredUserSkills } from 'skillshop/user-install';
 ```
 
 Build a library programmatically:
@@ -116,37 +135,43 @@ Build a library programmatically:
 ```js
 exportSkill({
   root: process.cwd(),
-  specifier: 'skill:clips',
-  source: './.agents/skills/clips',
+  specifier: 'skill:review',
+  source: './.agents/skills/review',
 });
 
 reexportSkill({
   root: process.cwd(),
-  specifier: 'skill:loopz',
-  from: '@dfosco/clips',
+  specifier: 'skill:planning',
+  from: '@example/skill-library',
 });
 
 buildSkillLibrary(process.cwd());
 ```
 
-Resolve without copying, which is useful for applications such as Hypercanvas:
+Install a package's declared user skills programmatically:
 
 ```js
-const clips = await resolveSkill({
-  library: '@dfosco/clips',
-  specifier: 'skill:clips',
+await installDeclaredUserSkills({ library: '/path/to/a/skill-library' });
+```
+
+Resolve without copying when an application only needs the skill path:
+
+```js
+const review = await resolveSkill({
+  library: '@example/skill-library',
+  specifier: 'skill:review',
 });
 
-console.log(clips.manifestPath);
+console.log(review.manifestPath);
 ```
 
 Or materialize the complete skill component:
 
 ```js
 await importSkill({
-  library: '@dfosco/clips',
-  specifier: 'skill:loopz',
-  targetDir: '.agents/skills/loopz',
+  library: '@example/skill-library',
+  specifier: 'skill:planning',
+  targetDir: '.agents/skills/planning',
 });
 ```
 
@@ -158,11 +183,11 @@ Published libraries expose one standard package subpath:
 <package>/skillshop
 ```
 
-Skillshop generates that manifest. Consumers therefore do not need package-specific JS exports such as `clipsSkill` or `loopzSkill`.
+Skillshop generates that manifest. Consumers therefore do not need package-specific JS exports such as `reviewSkill` or `planningSkill`.
 
 The producer package, a personal library, and an application are separate concerns:
 
 - **Skillshop** defines the protocol and tooling.
-- **Clips** can export `skill:clips` and `skill:loopz`.
-- **A personal library** can aggregate local skills and re-export `skill:*` components from packages such as Clips without vendoring them.
-- **Hypercanvas** can optionally resolve/import Clips workflow skills for Squads.
+- **A producer package** can export `skill:review` and `skill:planning`.
+- **An aggregator** can re-export selected `skill:*` components from other packages.
+- **An application** can resolve or copy the components it chooses.

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { buildSkillLibrary, initSkillLibrary, readSkillLibrary, validateSkillLibrary } from './library.js';
 import { exportSkill, reexportSkill, unexportSkill } from './export.js';
 import { importSkill, resolveSkill } from './import.js';
+import { installDeclaredUserSkills } from './user-install.js';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -21,8 +22,9 @@ Usage:
   skillshop build
   skillshop resolve <library> skill:<name>
   skillshop import <library> skill:<name> --to <directory> [--force]
+  skillshop install-user [package-dir] [--if-global] [--to <skills-dir>]
 
-A library publishes skills by portable specifier, for example skill:clips.
+A library publishes skills by portable specifier, for example skill:review.
 Consumers resolve the same specifier regardless of where the library stores SKILL.md.`);
 }
 
@@ -85,6 +87,17 @@ async function main(argv) {
     if (!targetDir) throw new Error('--to <directory> is required');
     const result = await importSkill({ library: args[0], specifier: args[1], targetDir, overwrite: args.includes('--force') });
     console.log(`${result.specifier} -> ${result.targetDir}`);
+    return;
+  }
+  if (command === 'install-user') {
+    if (args.includes('--if-global') && process.env.npm_config_global !== 'true') {
+      console.log('Skipped user skills: this is not a global npm install');
+      return;
+    }
+    const library = args[0] && !args[0].startsWith('--') ? args[0] : '.';
+    const userSkillsDir = flag(args, '--to') || undefined;
+    const results = await installDeclaredUserSkills({ library, userSkillsDir });
+    for (const result of results) console.log(`${result.specifier} -> ${result.targetDir}${result.updated ? ' (updated)' : ''}`);
     return;
   }
   throw new Error(`Unknown command: ${command}`);

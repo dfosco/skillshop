@@ -231,6 +231,15 @@ export function validateSkillLibrary(root = process.cwd()) {
   if (typeof pkg.name !== 'string' || !pkg.name.trim()) throw new Error('package.json must have a package name');
   const library = readSkillLibrary(packageRoot, { required: true });
   const skills = validateExports(packageRoot, pkg, library);
+  const userInstall = pkg.skillshop?.userInstall ?? [];
+  if (!Array.isArray(userInstall) || new Set(userInstall).size !== userInstall.length ||
+      userInstall.some((specifier) => {
+        try {
+          return normalizeSkillSpecifier(specifier) !== specifier || !Object.hasOwn(library.exports, specifier);
+        } catch { return true; }
+      })) {
+    throw new Error('package.json#skillshop.userInstall must list unique exported skill specifiers');
+  }
   return { packageName: pkg.name, library, skills };
 }
 
