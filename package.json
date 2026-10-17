@@ -1,20 +1,23 @@
 {
   "name": "skillshop",
-  "version": "2.0.0",
-  "description": "Build, export, resolve, and import portable agent skill libraries",
+  "version": "2.1.0",
+  "description": "Build, export, resolve, and install portable agent skill libraries",
   "type": "module",
   "bin": {
     "skillshop": "./src/cli.js",
-    "skillz": "./src/cli.js"
+    "sk": "./src/cli.js"
   },
   "exports": {
     ".": "./src/index.js",
     "./library": "./src/library.js",
     "./export": "./src/export.js",
     "./import": "./src/import.js",
+    "./user-install": "./src/user-install.js",
     "./specifier": "./src/specifier.js"
   },
   "files": [
+    "agents-content/",
+    "skills-content/",
     "src/",
     "README.md"
   ],

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { normalizeSkillSpecifier, parseSkillSpecifier } from './specifier.js';
+import { normalizeSkillSpecifier, parseSkillSpecifier, parseLibrarySkillReference } from './specifier.js';
 import { SKILLSHOP_MANIFEST_FILE, SKILLSHOP_SCHEMA_VERSION } from './library.js';
 
 async function importManifestFile(file) {
@@ -42,9 +42,13 @@ export async function loadSkillLibrary(library, { cwd = process.cwd() } = {}) {
   return validatePublishedManifest(await importManifestFile(resolved), value);
 }
 
-export async function resolveSkill({ library, specifier, cwd = process.cwd() }) {
-  const normalized = normalizeSkillSpecifier(specifier);
-  const manifest = await loadSkillLibrary(library, { cwd });
+export async function resolveSkill({ reference, library, specifier, cwd = process.cwd() }) {
+  if (reference && (library !== undefined || specifier !== undefined)) {
+    throw new Error('Use reference or library and specifier, not both');
+  }
+  const selected = reference ? parseLibrarySkillReference(reference) : { library, specifier: normalizeSkillSpecifier(specifier) };
+  const normalized = selected.specifier;
+  const manifest = await loadSkillLibrary(selected.library, { cwd });
   const href = manifest.skills[normalized];
   if (typeof href !== 'string' || !href) throw new Error(`${normalized} is not exported by ${manifest.packageName || 'the library'}`);
   const url = new URL(href);
@@ -84,6 +88,7 @@ function assertSafeMergeTarget(target, relativeFile) {
 }
 
 export async function importSkill({
+  reference,
   library,
   specifier,
   targetDir,
@@ -91,10 +96,10 @@ export async function importSkill({
   overwrite = false,
   merge = false,
 }) {
-  if (typeof targetDir !== 'string' || !targetDir.trim()) throw new Error('targetDir is required');
+  if (targetDir !== undefined && (typeof targetDir !== 'string' || !targetDir.trim())) throw new Error('targetDir must be a nonempty path');
   if (merge && overwrite) throw new Error('merge and overwrite cannot both be enabled');
-  const skill = await resolveSkill({ library, specifier, cwd });
-  const target = path.resolve(cwd, targetDir);
+  const skill = await resolveSkill({ reference, library, specifier, cwd });
+  const target = path.resolve(cwd, targetDir ?? path.join('.agents', 'skills', skill.name));
   const exists = fs.existsSync(target);
 
   if (exists && merge) {

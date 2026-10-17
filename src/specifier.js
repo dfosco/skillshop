@@ -14,3 +14,14 @@ export function normalizeSkillSpecifier(value) {
 export function skillName(value) {
   return parseSkillSpecifier(value).name;
 }
+
+export function parseLibrarySkillReference(value) {
+  if (typeof value !== 'string') throw new TypeError('library skill reference must be a string');
+  const separator = value.lastIndexOf(':');
+  if (separator <= 0 || separator === value.length - 1) {
+    throw new Error(`Invalid library skill reference: ${value}. Expected <library>:<skill>`);
+  }
+  const library = value.slice(0, separator);
+  const skill = parseSkillSpecifier(`skill:${value.slice(separator + 1)}`);
+  return Object.freeze({ library, specifier: skill.specifier, name: skill.name });
+}

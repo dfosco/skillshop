@@ -1,29 +1,32 @@
 #!/usr/bin/env node
 
-import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { buildSkillLibrary, initSkillLibrary, readSkillLibrary, validateSkillLibrary } from './library.js';
 import { exportSkill, reexportSkill, unexportSkill } from './export.js';
 import { importSkill, resolveSkill } from './import.js';
-
-const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+import { installDeclaredUserSkills } from './user-install.js';
+import { reconcileLegacyState, runLegacyCli } from './legacy-cli.js';
+import { parseLibrarySkillReference, skillName } from './specifier.js';
 
 function help() {
-  console.log(`skillshop v${VERSION} — build and consume portable skill libraries
+  console.log(`
+Library commands:
 
-Usage:
-  skillshop init
+  skillshop library init
+  skillshop library list
   skillshop export skill:<name> <directory>
   skillshop export skill:<name> --from <package> [--skill skill:<source-name>]
   skillshop unexport skill:<name>
-  skillshop list
   skillshop validate
   skillshop build
-  skillshop resolve <library> skill:<name>
-  skillshop import <library> skill:<name> --to <directory> [--force]
+  skillshop resolve <library>:<skill>
+  skillshop import <library>:<skill> [--global] [--to <directory>] [--force]
+  skillshop install-user [package-dir] [--if-global] [--to <skills-dir>]
 
-A library publishes skills by portable specifier, for example skill:clips.
-Consumers resolve the same specifier regardless of where the library stores SKILL.md.`);
+A library publishes skills by portable specifier, for example skill:review.
+Import uses the short <library>:<skill> form and copies to .agents/skills/<skill> by default.
+--global copies to ~/.agents/skills/<skill> and replaces an existing directory.`);
 }
 
 function flag(args, name) {
@@ -31,10 +34,29 @@ function flag(args, name) {
   return index === -1 ? null : args[index + 1];
 }
 
-async function main(argv) {
+function librarySelection(args, usage) {
+  if (args.length === 1) return { reference: args[0] };
+  if (args.length === 2 && args[1].startsWith('skill:')) {
+    return { library: args[0], specifier: args[1] };
+  }
+  throw new Error(usage);
+}
+
+const libraryCommands = new Set(['export', 'unexport', 'validate', 'build', 'resolve', 'import', 'install-user']);
+
+async function main(argv, { libraryNamespace = false } = {}) {
   const [command, ...args] = argv;
-  if (!command || command === '--help' || command === '-h' || command === 'help') return help();
-  if (command === '--version' || command === '-v') return console.log(`skillshop v${VERSION}`);
+  if (!libraryNamespace && command === 'library') {
+    if (args[0] === 'init' || args[0] === 'list') return main(args, { libraryNamespace: true });
+    if (!args.length || args[0] === '--help' || args[0] === '-h') return help();
+    throw new Error('Usage: skillshop library init | list');
+  }
+  if (!libraryNamespace && (!command || command === '--help' || command === '-h' || command === 'help')) {
+    await runLegacyCli(['--help']);
+    return help();
+  }
+  if (!libraryNamespace && (command === '--version' || command === '-v')) return runLegacyCli(argv);
+  if (!libraryNamespace && !libraryCommands.has(command)) return runLegacyCli(argv);
 
   if (command === 'init') {
     initSkillLibrary();
@@ -75,22 +97,64 @@ async function main(argv) {
     return;
   }
   if (command === 'resolve') {
-    if (args.length !== 2) throw new Error('Usage: skillshop resolve <library> skill:<name>');
-    console.log(JSON.stringify(await resolveSkill({ library: args[0], specifier: args[1] }), null, 2));
+    const selection = librarySelection(args, 'Usage: skillshop resolve <library>:<skill>');
+    console.log(JSON.stringify(await resolveSkill(selection), null, 2));
     return;
   }
   if (command === 'import') {
-    if (args.length < 2) throw new Error('Usage: skillshop import <library> skill:<name> --to <directory> [--force]');
-    const targetDir = flag(args, '--to');
-    if (!targetDir) throw new Error('--to <directory> is required');
-    const result = await importSkill({ library: args[0], specifier: args[1], targetDir, overwrite: args.includes('--force') });
+    const usage = 'Usage: skillshop import <library>:<skill> [--global] [--to <directory>] [--force]';
+    const positional = [];
+    let targetDir;
+    let globalInstall = false;
+    let force = false;
+    for (let index = 0; index < args.length; index += 1) {
+      const argument = args[index];
+      if (argument === '--to') {
+        targetDir = args[++index];
+        if (!targetDir || targetDir.startsWith('--')) throw new Error(usage);
+      } else if (argument === '--global' || argument === '-g') globalInstall = true;
+      else if (argument === '--force') force = true;
+      else if (argument.startsWith('-')) throw new Error(usage);
+      else positional.push(argument);
+    }
+    const selection = librarySelection(positional, usage);
+    if (globalInstall && targetDir) throw new Error('--global and --to cannot be combined');
+    const name = selection.reference
+      ? parseLibrarySkillReference(selection.reference).name
+      : skillName(selection.specifier);
+    const result = await importSkill({
+      ...selection,
+      targetDir: globalInstall ? path.join(os.homedir(), '.agents', 'skills', name) : targetDir,
+      overwrite: force || globalInstall,
+    });
     console.log(`${result.specifier} -> ${result.targetDir}`);
     return;
   }
-  throw new Error(`Unknown command: ${command}`);
+  if (command === 'install-user') {
+    if (args.includes('--if-global') && process.env.npm_config_global !== 'true') {
+      console.log('Skipped user skills: this is not a global npm install');
+      return;
+    }
+    const library = args[0] && !args[0].startsWith('--') ? args[0] : '.';
+    const userSkillsDir = flag(args, '--to') || undefined;
+    const results = await installDeclaredUserSkills({ library, userSkillsDir });
+    for (const result of results) console.log(`${result.specifier} -> ${result.targetDir}${result.updated ? ' (updated)' : ''}`);
+    return;
+  }
+  throw new Error(`Unknown library command: ${command}`);
 }
 
-main(process.argv.slice(2)).catch((error) => {
+const argv = process.argv.slice(2);
+const usingLibraryCommands = argv[0] === 'library' || libraryCommands.has(argv[0]);
+
+try {
+  if (usingLibraryCommands) reconcileLegacyState();
+  try {
+    await main(argv);
+  } finally {
+    if (usingLibraryCommands) reconcileLegacyState();
+  }
+} catch (error) {
   console.error(`skillshop: ${error.message}`);
   process.exitCode = 1;
-});
+}

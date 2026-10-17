@@ -62,7 +62,7 @@ test('skills in .agents/skills are private until explicitly exported', async () 
     assert.deepEqual(Object.keys((await loadSkillLibrary(root)).skills), ['skill:shared']);
     assert.throws(() => resolveLocalSkill(root, 'skill:private'), /not exported/);
     const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
-    const listed = execFileSync(process.execPath, [cli, 'list'], {
+    const listed = execFileSync(process.execPath, [cli, 'library', 'list'], {
       cwd: root,
       encoding: 'utf8',
     });
