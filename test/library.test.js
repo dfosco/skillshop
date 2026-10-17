@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { exportSkill, reexportSkill, unexportSkill } from '../src/export.js';
 import { importSkill, resolveSkill } from '../src/import.js';
 import { buildSkillLibrary, readSkillLibrary, validateSkillLibrary } from '../src/library.js';
-import { normalizeSkillSpecifier } from '../src/specifier.js';
+import { normalizeSkillSpecifier, parseLibrarySkillReference } from '../src/specifier.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = path.join(root, 'src', 'cli.js');
@@ -26,6 +26,10 @@ function fixture() {
 test('uses skill:name as the canonical portable identifier', () => {
   assert.equal(normalizeSkillSpecifier('skill:demo'), 'skill:demo');
   for (const bad of ['demo', 'skill:', 'skill:Bad Name', '../skill:demo']) assert.throws(() => normalizeSkillSpecifier(bad));
+  assert.deepEqual(parseLibrarySkillReference('@fixture/library:demo'), {
+    library: '@fixture/library', specifier: 'skill:demo', name: 'demo',
+  });
+  for (const bad of ['library:', ':demo', 'library:Bad Name']) assert.throws(() => parseLibrarySkillReference(bad));
 });
 
 test('exports, validates, and builds a package skill library', () => {
@@ -66,6 +70,27 @@ test('resolves and imports a complete skill component from a local library packa
   }
 });
 
+test('short library:skill reference imports to the default project directory', async () => {
+  const dir = fixture();
+  const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-short-import-'));
+  try {
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    const reference = `${dir}:demo`;
+    const resolved = await resolveSkill({ reference, cwd: consumer });
+    assert.equal(resolved.name, 'demo');
+    const imported = await importSkill({ reference, cwd: consumer });
+    assert.equal(imported.targetDir, path.join(consumer, '.agents', 'skills', 'demo'));
+    assert.ok(fs.existsSync(path.join(imported.targetDir, 'agents', 'openai.yaml')));
+    await assert.rejects(() => importSkill({ reference, cwd: consumer }), /Target already exists/);
+    fs.writeFileSync(path.join(imported.targetDir, 'local.md'), 'local edit');
+    await importSkill({ reference, cwd: consumer, overwrite: true });
+    assert.equal(fs.existsSync(path.join(imported.targetDir, 'local.md')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(consumer, { recursive: true, force: true });
+  }
+});
+
 test('rejects exported sources outside the package', () => {
   const dir = fixture();
   try {
@@ -77,19 +102,50 @@ test('CLI builds and consumes skill:name exports', () => {
   const dir = fixture();
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-cli-consumer-'));
   try {
-    execFileSync(process.execPath, [cli, 'init'], { cwd: dir });
+    execFileSync(process.execPath, [cli, 'library', 'init'], { cwd: dir });
     execFileSync(process.execPath, [cli, 'export', 'skill:demo', './skills/demo'], { cwd: dir });
-    assert.match(execFileSync(process.execPath, [cli, 'list'], { cwd: dir, encoding: 'utf8' }), /skill:demo -> \.\/skills\/demo/);
+    assert.match(execFileSync(process.execPath, [cli, 'library', 'list'], { cwd: dir, encoding: 'utf8' }), /skill:demo -> \.\/skills\/demo/);
     assert.match(execFileSync(process.execPath, [cli, 'validate'], { cwd: dir, encoding: 'utf8' }), /Valid @fixture\/library: 1 skill/);
-    const imported = execFileSync(process.execPath, [cli, 'import', dir, 'skill:demo', '--to', '.agents/skills/demo'], { cwd: consumer, encoding: 'utf8' });
+    const reference = `${dir}:demo`;
+    const resolved = execFileSync(process.execPath, [cli, 'resolve', reference], { cwd: consumer, encoding: 'utf8' });
+    assert.match(resolved, /"name": "demo"/);
+    const scoped = path.join(consumer, 'node_modules', '@fixture');
+    fs.mkdirSync(scoped, { recursive: true });
+    fs.symlinkSync(dir, path.join(scoped, 'library'), 'dir');
+    const packageResolved = execFileSync(process.execPath, [cli, 'resolve', '@fixture/library:demo'], { cwd: consumer, encoding: 'utf8' });
+    assert.match(packageResolved, /"packageName": "@fixture\/library"/);
+    const imported = execFileSync(process.execPath, [cli, 'import', reference], { cwd: consumer, encoding: 'utf8' });
     assert.match(imported, /skill:demo/);
     assert.ok(fs.existsSync(path.join(consumer, '.agents', 'skills', 'demo', 'SKILL.md')));
+    const again = spawnSync(process.execPath, [cli, 'import', reference], { cwd: consumer, encoding: 'utf8' });
+    assert.notEqual(again.status, 0);
+    assert.match(again.stderr, /Target already exists/);
+    execFileSync(process.execPath, [cli, 'import', reference, '--force'], { cwd: consumer });
     const bad = spawnSync(process.execPath, [cli, 'export', 'demo', './skills/demo'], { cwd: dir, encoding: 'utf8' });
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /Expected skill:<name>/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(consumer, { recursive: true, force: true });
+  }
+});
+
+test('short import --global replaces the named user skill', () => {
+  const dir = fixture();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-short-global-'));
+  try {
+    exportSkill({ root: dir, specifier: 'skill:demo', source: './skills/demo' });
+    const reference = `${dir}:demo`;
+    const target = path.join(home, '.agents', 'skills', 'demo');
+    const env = { ...process.env, HOME: home };
+    execFileSync(process.execPath, [cli, 'import', reference, '--global'], { cwd: home, env });
+    assert.ok(fs.existsSync(path.join(target, 'SKILL.md')));
+    fs.writeFileSync(path.join(target, 'local.md'), 'local edit');
+    execFileSync(process.execPath, [cli, 'import', reference, '--global'], { cwd: home, env });
+    assert.equal(fs.existsSync(path.join(target, 'local.md')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 

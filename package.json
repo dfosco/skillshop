@@ -5,7 +5,7 @@
   "type": "module",
   "bin": {
     "skillshop": "./src/cli.js",
-    "skillz": "./src/cli.js"
+    "sk": "./src/cli.js"
   },
   "exports": {
     ".": "./src/index.js",
@@ -16,6 +16,8 @@
     "./specifier": "./src/specifier.js"
   },
   "files": [
+    "agents-content/",
+    "skills-content/",
     "src/",
     "README.md"
   ],
