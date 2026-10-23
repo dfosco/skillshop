@@ -11,22 +11,18 @@ import { parseLibrarySkillReference, skillName } from './specifier.js';
 
 function help() {
   console.log(`
-Library commands:
+Personal folder library commands:
 
-  skillshop library init
+  skillshop library init [directory]
   skillshop library list
-  skillshop export skill:<name> <directory>
-  skillshop export skill:<name> --from <package> [--skill skill:<source-name>]
-  skillshop unexport skill:<name>
-  skillshop validate
-  skillshop build
-  skillshop resolve <library>:<skill>
-  skillshop import <library>:<skill> [--global] [--to <directory>] [--force]
-  skillshop install-user [package-dir] [--if-global] [--to <skills-dir>]
+  skillshop download @<owner>/<skill> [--force]
+  skillshop install @<owner>/<skill> [--global]
+  skillshop install <name> [--global]
+  skillshop sync
 
-A library publishes skills by portable specifier, for example skill:review.
-Import uses the short <library>:<skill> form and copies to .agents/skills/<skill> by default.
---global copies to ~/.agents/skills/<skill> and replaces an existing directory.`);
+Create or select a source folder with skillshop library init. Download @owner/skill adds a GitHub skill to that folder without installing it.
+Install @owner/skill downloads when needed, then installs the complete source tree. Bare install names use the selected personal library. Sync updates recorded project and global copies from their saved source roots.
+No npm package manifest or author metadata is required. Existing npm package export/import APIs remain available for compatibility.`);
 }
 
 function flag(args, name) {
@@ -47,7 +43,7 @@ const libraryCommands = new Set(['export', 'unexport', 'validate', 'build', 'res
 async function main(argv, { libraryNamespace = false } = {}) {
   const [command, ...args] = argv;
   if (!libraryNamespace && command === 'library') {
-    if (args[0] === 'init' || args[0] === 'list') return main(args, { libraryNamespace: true });
+    if (args[0] === 'init' || args[0] === 'list') return runLegacyCli(argv);
     if (!args.length || args[0] === '--help' || args[0] === '-h') return help();
     throw new Error('Usage: skillshop library init | list');
   }
@@ -146,13 +142,14 @@ async function main(argv, { libraryNamespace = false } = {}) {
 
 const argv = process.argv.slice(2);
 const usingLibraryCommands = argv[0] === 'library' || libraryCommands.has(argv[0]);
+const personalLibraryCommand = argv[0] === 'library' && ['init', 'list'].includes(argv[1]);
 
 try {
-  if (usingLibraryCommands) reconcileLegacyState();
+  if (usingLibraryCommands && !personalLibraryCommand) reconcileLegacyState();
   try {
     await main(argv);
   } finally {
-    if (usingLibraryCommands) reconcileLegacyState();
+    if (usingLibraryCommands && !personalLibraryCommand) reconcileLegacyState();
   }
 } catch (error) {
   console.error(`skillshop: ${error.message}`);

@@ -62,12 +62,14 @@ test('skills in .agents/skills are private until explicitly exported', async () 
     assert.deepEqual(Object.keys((await loadSkillLibrary(root)).skills), ['skill:shared']);
     assert.throws(() => resolveLocalSkill(root, 'skill:private'), /not exported/);
     const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
-    const listed = execFileSync(process.execPath, [cli, 'library', 'list'], {
+    const isolatedHome = path.join(root, '.test-home');
+    fs.mkdirSync(isolatedHome, { recursive: true });
+    const listed = execFileSync(process.execPath, [cli, 'build'], {
       cwd: root,
       encoding: 'utf8',
+      env: { ...process.env, HOME: isolatedHome, SKILLSHOP_HOME: path.join(isolatedHome, '.skillshop') },
     });
-    assert.match(listed, /skill:shared/);
-    assert.doesNotMatch(listed, /skill:private/);
+    assert.match(listed, /Built @fixture\/explicit-exports: 1 skill\(s\)/);
     assert.ok((await resolveSkill({ library: root, specifier: 'skill:shared' })).manifestPath.endsWith('SKILL.md'));
     await assert.rejects(
       () => resolveSkill({ library: root, specifier: 'skill:private' }),

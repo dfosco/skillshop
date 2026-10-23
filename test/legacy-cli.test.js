@@ -401,6 +401,11 @@ test('CLI help documents project instruction ownership, boundaries, and include 
     assert.match(help, /paths containing symlink components, including dangling links, are rejected/);
     assert.match(help, /\{\{ include "name\.block\.md" \}\}/);
     assert.match(help, /\{\{ blocks \}\} for unreferenced blocks/);
+    assert.match(help, /skillshop library init \[directory\]/);
+    assert.ok(help.includes('skillshop download @<owner>/<skill>'));
+    assert.ok(help.includes('skillshop install @<owner>/<skill>'));
+    assert.match(help, /skillshop sync/);
+    assert.doesNotMatch(help, /skillshop export skill:/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -1228,7 +1233,7 @@ test('every listed registry skill has author and version metadata', () => {
 });
 
 test('every command repairs its own metadata without replacing custom content or adopting other skills', async (t) => {
-  for (const args of [[], ['--help'], ['--version'], ['list'], ['init'], ['config', 'agents'], ['library', 'list'], ['--unknown']]) {
+  for (const args of [[], ['--help'], ['--version'], ['list'], ['init'], ['config', 'agents'], ['--unknown']]) {
     await t.test(args.join(' ') || 'no arguments', () => {
       const root = createRepository();
       try {
@@ -1249,7 +1254,7 @@ test('every command repairs its own metadata without replacing custom content or
         fs.writeFileSync(path.join(registryDirectory, 'repositories.json'), JSON.stringify({ registryVersion: 1, repositories: [path.join(root, 'gone')] }));
 
         const result = runInteractive(root, args, '3\n');
-        assert.equal(result.status, args[0] === '--unknown' || args[0] === 'library' ? 1 : 0, result.stderr);
+        assert.equal(result.status, args[0] === '--unknown' ? 1 : 0, result.stderr);
         const repaired = fs.readFileSync(manifestPath, 'utf8');
         assert.match(repaired, /^name: "changelog"$/m);
         assert.match(repaired, /^description: My local description$/m);

@@ -1,7 +1,7 @@
 {
   "name": "skillshop",
   "version": "2.2.0",
-  "description": "Build, export, resolve, and install portable agent skill libraries",
+  "description": "Install and sync agent skills from personal folder libraries",
   "type": "module",
   "bin": {
     "skillshop": "./src/cli.js",
@@ -18,6 +18,8 @@
   "files": [
     "agents-content/",
     "skills-content/",
+    "templates/",
+    "docs/",
     "src/",
     "README.md"
   ],

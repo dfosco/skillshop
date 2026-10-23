@@ -101,27 +101,28 @@ test('rejects exported sources outside the package', () => {
 test('CLI builds and consumes skill:name exports', () => {
   const dir = fixture();
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-cli-consumer-'));
+  const cliEnv = { ...process.env, HOME: consumer, SKILLSHOP_HOME: path.join(consumer, '.skillshop') };
+  const cliRun = (args, options = {}) => execFileSync(process.execPath, [cli, ...args], { cwd: dir, env: cliEnv, ...options });
   try {
-    execFileSync(process.execPath, [cli, 'library', 'init'], { cwd: dir });
-    execFileSync(process.execPath, [cli, 'export', 'skill:demo', './skills/demo'], { cwd: dir });
-    assert.match(execFileSync(process.execPath, [cli, 'library', 'list'], { cwd: dir, encoding: 'utf8' }), /skill:demo -> \.\/skills\/demo/);
-    assert.match(execFileSync(process.execPath, [cli, 'validate'], { cwd: dir, encoding: 'utf8' }), /Valid @fixture\/library: 1 skill/);
+    cliRun(['export', 'skill:demo', './skills/demo']);
+    cliRun(['build']);
+    assert.match(cliRun(['validate'], { encoding: 'utf8' }), /Valid @fixture\/library: 1 skill/);
     const reference = `${dir}:demo`;
-    const resolved = execFileSync(process.execPath, [cli, 'resolve', reference], { cwd: consumer, encoding: 'utf8' });
+    const resolved = execFileSync(process.execPath, [cli, 'resolve', reference], { cwd: consumer, env: cliEnv, encoding: 'utf8' });
     assert.match(resolved, /"name": "demo"/);
     const scoped = path.join(consumer, 'node_modules', '@fixture');
     fs.mkdirSync(scoped, { recursive: true });
     fs.symlinkSync(dir, path.join(scoped, 'library'), 'dir');
-    const packageResolved = execFileSync(process.execPath, [cli, 'resolve', '@fixture/library:demo'], { cwd: consumer, encoding: 'utf8' });
+    const packageResolved = execFileSync(process.execPath, [cli, 'resolve', '@fixture/library:demo'], { cwd: consumer, env: cliEnv, encoding: 'utf8' });
     assert.match(packageResolved, /"packageName": "@fixture\/library"/);
-    const imported = execFileSync(process.execPath, [cli, 'import', reference], { cwd: consumer, encoding: 'utf8' });
+    const imported = execFileSync(process.execPath, [cli, 'import', reference], { cwd: consumer, env: cliEnv, encoding: 'utf8' });
     assert.match(imported, /skill:demo/);
     assert.ok(fs.existsSync(path.join(consumer, '.agents', 'skills', 'demo', 'SKILL.md')));
-    const again = spawnSync(process.execPath, [cli, 'import', reference], { cwd: consumer, encoding: 'utf8' });
+    const again = spawnSync(process.execPath, [cli, 'import', reference], { cwd: consumer, encoding: 'utf8', env: cliEnv });
     assert.notEqual(again.status, 0);
     assert.match(again.stderr, /Target already exists/);
-    execFileSync(process.execPath, [cli, 'import', reference, '--force'], { cwd: consumer });
-    const bad = spawnSync(process.execPath, [cli, 'export', 'demo', './skills/demo'], { cwd: dir, encoding: 'utf8' });
+    execFileSync(process.execPath, [cli, 'import', reference, '--force'], { cwd: consumer, env: cliEnv });
+    const bad = spawnSync(process.execPath, [cli, 'export', 'demo', './skills/demo'], { cwd: dir, encoding: 'utf8', env: cliEnv });
     assert.notEqual(bad.status, 0);
     assert.match(bad.stderr, /Expected skill:<name>/);
   } finally {

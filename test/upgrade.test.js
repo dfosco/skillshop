@@ -16,7 +16,7 @@ function createRepository(name = 'skillshop-upgrade-project') {
 
 function copyPackage(destination, { packageVersion, skillVersions = {} } = {}) {
   fs.mkdirSync(destination, { recursive: true });
-  for (const directory of ['src', 'agents-content', 'skills-content']) {
+  for (const directory of ['src', 'agents-content', 'skills-content', 'templates']) {
     fs.cpSync(path.join(repositoryRoot, directory), path.join(destination, directory), { recursive: true });
   }
   const packageJson = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
@@ -216,7 +216,7 @@ test('project-local upgrade updates its owning npm dependency and only its chang
     const changelogPath = path.join(project, '.agents', 'skills', 'changelog');
     const skillshopPath = path.join(project, '.agents', 'skills', 'skillshop');
     assert.equal(versionOf(changelogPath), '2026.8.30');
-    assert.equal(versionOf(skillshopPath), '2026.10.23');
+    assert.equal(versionOf(skillshopPath), '2026.10.23.1');
     assert.match(fs.readFileSync(path.join(skillshopPath, 'SKILL.md'), 'utf8'), /## Upgrade Skillshop/);
     assert.match(fs.readFileSync(path.join(unchangedPath, 'SKILL.md'), 'utf8'), /Local one-shot body must survive/);
     assert.ok(!fs.existsSync(deletedPath));
@@ -291,7 +291,7 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     assert.deepEqual(fs.readFileSync(path.join(unrelatedProject, 'package.json')), unrelatedBefore);
 
     assert.equal(versionOf(path.join(globalSkills, 'changelog')), '2026.8.30');
-    assert.equal(versionOf(path.join(globalSkills, 'skillshop')), '2026.10.23');
+    assert.equal(versionOf(path.join(globalSkills, 'skillshop')), '2026.10.23.1');
     assert.match(fs.readFileSync(path.join(globalSkills, 'skillshop', 'SKILL.md'), 'utf8'), /## Upgrade Skillshop/);
     assert.match(fs.readFileSync(path.join(globalUnchanged, 'SKILL.md'), 'utf8'), /Global local body survives/);
     assert.ok(!fs.existsSync(globalDeleted));
@@ -301,7 +301,7 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     const projectLock = readJson(path.join(registeredProject, '.skillshop-lock'));
     assert.equal(projectLock.skills.grilling, undefined);
     assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'changelog')), '2026.8.30');
-    assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'skillshop')), '2026.10.23');
+    assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'skillshop')), '2026.10.23.1');
     assert.equal(fs.readFileSync(path.join(unmanagedLocal, 'SKILL.md'), 'utf8'), 'Unmanaged project snapshot.\n');
     assert.deepEqual(fs.readFileSync(projectInstructions), instructionsBefore);
     assert.deepEqual(fs.readFileSync(sourceTemplate), templateBefore);
@@ -313,6 +313,53 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
     fs.rmSync(registeredProject, { recursive: true, force: true });
     fs.rmSync(unrelatedProject, { recursive: true, force: true });
+  }
+});
+
+test('npm upgrade leaves personal-library copies with bundled skill names untouched', (t) => {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-upgrade-personal-'));
+  const { freshPackage } = makePackagePair(fixtureRoot);
+  const project = createRepository('skillshop-personal-upgrade-project');
+  const unrelated = createRepository('skillshop-personal-upgrade-cwd');
+  const setup = fixtureEnv(fixtureRoot);
+  const globalPackage = path.join(setup.globalRoot, 'skillshop');
+  const env = { ...setup.env, FAKE_UPGRADE_PACKAGE: freshPackage };
+  const library = path.join(fixtureRoot, 'personal-library');
+
+  try {
+    copyPackage(globalPackage, { packageVersion: '2.1.0', skillVersions: { skillshop: '2026.10.2' } });
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'personal-upgrade-project', version: '1.0.0', devDependencies: { skillshop: '^2.1.0' } }, null, 2));
+    invokeOk(globalPackage, project, ['library', 'init', library], env);
+    const personalSkill = path.join(library, 'skills', 'skillshop');
+    fs.mkdirSync(path.join(personalSkill, 'references'), { recursive: true });
+    fs.writeFileSync(path.join(personalSkill, 'SKILL.md'), '---\nname: skillshop\ndescription: User-authored Skillshop guidance.\n---\n\nPersonal source.\n');
+    fs.writeFileSync(path.join(personalSkill, 'references', 'local.md'), 'Personal reference.\n');
+    invokeOk(globalPackage, project, ['install', 'skillshop'], env);
+    invokeOk(globalPackage, project, ['--global', 'install', 'skillshop'], env);
+
+    const projectCopy = path.join(project, '.agents', 'skills', 'skillshop');
+    const globalCopy = path.join(setup.home, '.agents', 'skills', 'skillshop');
+    for (const copy of [projectCopy, globalCopy]) {
+      fs.writeFileSync(path.join(copy, 'SKILL.md'), 'local changes to a personal source must survive package upgrade\n');
+      fs.writeFileSync(path.join(copy, 'reference-edit.md'), 'also user managed\n');
+    }
+    const projectBefore = fs.readFileSync(path.join(projectCopy, 'SKILL.md'));
+    const globalBefore = fs.readFileSync(path.join(globalCopy, 'SKILL.md'));
+    const projectExtraBefore = fs.readFileSync(path.join(projectCopy, 'reference-edit.md'));
+    const globalExtraBefore = fs.readFileSync(path.join(globalCopy, 'reference-edit.md'));
+
+    const result = invoke(globalPackage, unrelated, ['upgrade'], env);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /fresh-runtime-only-marker/);
+    assert.deepEqual(fs.readFileSync(path.join(projectCopy, 'SKILL.md')), projectBefore);
+    assert.deepEqual(fs.readFileSync(path.join(globalCopy, 'SKILL.md')), globalBefore);
+    assert.deepEqual(fs.readFileSync(path.join(projectCopy, 'reference-edit.md')), projectExtraBefore);
+    assert.deepEqual(fs.readFileSync(path.join(globalCopy, 'reference-edit.md')), globalExtraBefore);
+    assert.equal(fs.readFileSync(path.join(personalSkill, 'SKILL.md'), 'utf8').includes('Personal source.'), true);
+  } finally {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true });
+    fs.rmSync(project, { recursive: true, force: true });
+    fs.rmSync(unrelated, { recursive: true, force: true });
   }
 });
 
