@@ -95,28 +95,6 @@ test('init reports a useful error when agent selection receives EOF', () => {
   }
 });
 
-test('upgrade installs the latest package globally from npm', () => {
-  const root = createRepository();
-  const binDirectory = path.join(root, 'bin');
-  const npmPath = path.join(binDirectory, 'npm');
-  const argsPath = path.join(root, 'npm-args');
-  fs.mkdirSync(binDirectory);
-  fs.writeFileSync(npmPath, `#!/bin/sh\nprintf '%s\\n' "$@" > "${argsPath}"\n`);
-  fs.chmodSync(npmPath, 0o755);
-
-  try {
-    run(root, ['changelog']);
-    const manifestPath = path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md');
-    fs.writeFileSync(manifestPath, '# Custom body before upgrade\n');
-    run(root, ['upgrade'], { PATH: `${binDirectory}:${process.env.PATH}` });
-    assert.equal(fs.readFileSync(argsPath, 'utf8'), 'install\n--global\nskillshop\n');
-    assert.match(fs.readFileSync(manifestPath, 'utf8'), /metadata:\n  author: "Daniel Fosco"/);
-    assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith('# Custom body before upgrade\n'));
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('config agents replaces the saved multi-selection', () => {
   const root = createRepository();
   const configDirectory = path.join(root, '.git', 'skillshop-test-home');
@@ -174,7 +152,7 @@ test('configured agents install into every distinct local and global path', () =
   }
 });
 
-test('installs agents instructions into managed blocks in local and global files', () => {
+test('plain local bundled guidance and global agents remain supported', () => {
   const root = createRepository();
   const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   const defaultHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
@@ -190,7 +168,7 @@ test('installs agents instructions into managed blocks in local and global files
     const firstRun = run(root, ['agents'], env);
     assert.match(firstRun, /Installed agents instructions at/);
     const rerun = run(root, ['agents'], env);
-    assert.match(rerun, /Agents instructions already installed at/);
+    assert.match(rerun, /already installed/);
     run(root, ['agents', '--global'], env);
     run(root, ['agents', '--global'], { HOME: defaultHome });
 
@@ -210,14 +188,16 @@ test('installs agents instructions into managed blocks in local and global files
 
 test('refreshes stale managed agents instructions in place', () => {
   const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   try {
-    const target = path.join(root, 'AGENTS.md');
+    const target = path.join(fakeHome, '.agents', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(
       target,
       'before\n\n<!-- skillshop agents: begin v0.0.1 -->\nstale guidance\n<!-- skillshop agents: end -->\n\nafter\n'
     );
 
-    const output = run(root, ['agents']);
+    const output = run(root, ['agents', '--global'], { HOME: fakeHome });
     assert.match(output, /Refreshed agents instructions at/);
     assert.equal(
       fs.readFileSync(target, 'utf8'),
@@ -229,52 +209,61 @@ test('refreshes stale managed agents instructions in place', () => {
 
 test('migrates a legacy marker installation into the managed block', () => {
   const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   try {
-    const target = path.join(root, 'AGENTS.md');
+    const target = path.join(fakeHome, '.agents', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, `user\n\n${legacyAgentsContent}\n\n<!-- skillz agents: AGENTS.md@0.3.0 -->\n`);
 
-    run(root, ['agents']);
+    run(root, ['agents', '--global'], { HOME: fakeHome });
     const migrated = fs.readFileSync(target, 'utf8');
     assert.equal(migrated, `user\n\n${agentsBlock}\n`);
     assert.doesNotMatch(migrated, /AGENTS\.md@/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
 test('migrates repeated legacy installations and preserves surrounding user content', () => {
   const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   try {
-    const target = path.join(root, 'AGENTS.md');
+    const target = path.join(fakeHome, '.agents', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(
       target,
       `user\n\n${legacyAgentsContent}\n\n<!-- skillz agents: AGENTS.md@0.2.0 -->\n\n${legacyAgentsContent}\n\n<!-- skillz agents: AGENTS.md@0.3.0 -->\n\ntail\n`
     );
 
-    run(root, ['agents']);
+    run(root, ['agents', '--global'], { HOME: fakeHome });
     assert.equal(
       fs.readFileSync(target, 'utf8'),
       `user\n\n${agentsBlock}\n\ntail\n`
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
 test('refuses to migrate edited legacy guidance and leaves the file untouched', () => {
   const root = createRepository();
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-home-'));
   try {
-    const target = path.join(root, 'AGENTS.md');
+    const target = path.join(fakeHome, '.agents', 'AGENTS.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     const edited = legacyAgentsContent.replace('- Brevity must not hide', '- Edited line');
     const original = `user\n\n${edited}\n\n<!-- skillz agents: AGENTS.md@0.3.0 -->\n`;
     fs.writeFileSync(target, original);
 
-    const result = runInteractive(root, ['agents'], '');
+    const result = runInteractive(root, ['agents', '--global'], '', { HOME: fakeHome });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /unrecognized legacy skillz agents marker/);
     assert.equal(fs.readFileSync(target, 'utf8'), original);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -300,37 +289,491 @@ test('agents validates every global target before writing any of them', () => {
   }
 });
 
-test('does not create a missing local AGENTS.md', () => {
-  const root = createRepository();
+test('creates missing local AGENTS.md at the repository root without touching its parent', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-parent-'));
+  const root = path.join(parent, 'project');
+  fs.mkdirSync(root);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const parentInstructions = path.join(parent, 'AGENTS.md');
+  fs.writeFileSync(parentInstructions, 'parent instructions\n');
   try {
     const output = run(root, ['agents']);
 
-    assert.match(output, /No AGENTS.md found/);
-    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+    assert.match(output, /Installed agents instructions at/);
+    assert.equal(fs.readFileSync(parentInstructions, 'utf8'), 'parent instructions\n');
+    assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('outside Git uses the current directory boundary and builds sibling fragments there', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-agents-'));
+  const nested = path.join(root, 'nested');
+  fs.mkdirSync(nested);
+  fs.writeFileSync(path.join(root, 'AGENTS.md'), 'user instructions\n');
+  try {
+    fs.writeFileSync(path.join(nested, '020_second.block.md'), 'second\n');
+    fs.writeFileSync(path.join(nested, '010_first.block.md'), 'first\n');
+    run(nested, ['agents']);
+    const target = path.join(nested, 'AGENTS.md');
+    assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), 'user instructions\n');
+    const first = fs.readFileSync(target, 'utf8');
+    assert.equal(first, `${agentsBlock}\n\n<!-- skillshop fragments: begin -->\nfirst\n\nsecond\n<!-- skillshop fragments: end -->\n`);
+    run(nested, ['agents']);
+    assert.equal(fs.readFileSync(target, 'utf8'), first);
+    fs.writeFileSync(path.join(nested, '010_first.block.md'), 'changed\n');
+    run(nested, ['agents']);
+    assert.match(fs.readFileSync(target, 'utf8'), /<!-- skillshop fragments: begin -->\nchanged\n\nsecond\n<!-- skillshop fragments: end -->/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('agents works outside Git and builds sibling fragments at the nearest AGENTS.md', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-agents-'));
-  const nested = path.join(root, 'nested');
-  fs.mkdirSync(nested);
-  fs.writeFileSync(path.join(root, 'AGENTS.md'), 'user instructions\n');
-  fs.writeFileSync(path.join(root, '020_second.block.md'), 'second\n');
-  fs.writeFileSync(path.join(root, '010_first.block.md'), 'first\n');
+test('nested repositories and descendant invocations stay within the nearest repository', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-nested-'));
+  const outer = path.join(parent, 'outer');
+  const nested = path.join(outer, 'nested');
+  const descendant = path.join(nested, 'src');
+  fs.mkdirSync(descendant, { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: outer });
+  execFileSync('git', ['init', '-q'], { cwd: nested });
+  fs.writeFileSync(path.join(outer, 'AGENTS.md'), 'outer instructions\n');
   try {
-    run(nested, ['agents']);
-    const target = path.join(root, 'AGENTS.md');
-    const first = fs.readFileSync(target, 'utf8');
-    assert.match(first, /<!-- skillshop fragments: begin -->\nfirst\n\nsecond\n<!-- skillshop fragments: end -->/);
-    run(nested, ['agents']);
-    assert.equal(fs.readFileSync(target, 'utf8'), first);
-    fs.writeFileSync(path.join(root, '010_first.block.md'), 'changed\n');
-    run(nested, ['agents']);
-    assert.match(fs.readFileSync(target, 'utf8'), /<!-- skillshop fragments: begin -->\nchanged\n\nsecond\n<!-- skillshop fragments: end -->/);
+    run(descendant, ['agents']);
+    assert.equal(fs.readFileSync(path.join(outer, 'AGENTS.md'), 'utf8'), 'outer instructions\n');
+    assert.equal(fs.readFileSync(path.join(nested, 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+
+    const nearer = path.join(descendant, 'AGENTS.md');
+    fs.writeFileSync(nearer, 'nearer instructions\n');
+    run(descendant, ['agents']);
+    assert.equal(fs.readFileSync(nearer, 'utf8'), `nearer instructions\n\n${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(nested, 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('worktree .git files bound local instructions to the worktree root', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-worktree-'));
+  const repository = path.join(parent, 'repository');
+  const worktree = path.join(parent, 'worktree');
+  const descendant = path.join(worktree, 'src');
+  fs.mkdirSync(repository);
+  execFileSync('git', ['init', '-q'], { cwd: repository });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'base'], { cwd: repository });
+  fs.writeFileSync(path.join(repository, 'AGENTS.md'), 'main checkout instructions\n');
+  execFileSync('git', ['worktree', 'add', '-b', 'skillshop-worktree-test', worktree], { cwd: repository, stdio: 'ignore' });
+  fs.mkdirSync(descendant);
+  try {
+    assert.ok(fs.lstatSync(path.join(worktree, '.git')).isFile());
+    run(descendant, ['agents']);
+    assert.equal(fs.readFileSync(path.join(repository, 'AGENTS.md'), 'utf8'), 'main checkout instructions\n');
+    assert.equal(fs.readFileSync(path.join(worktree, 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('--project selects a local boundary from a descendant invocation', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-project-'));
+  const project = path.join(parent, 'selected');
+  const invocation = path.join(project, 'nested');
+  fs.mkdirSync(invocation, { recursive: true });
+  fs.writeFileSync(path.join(parent, 'AGENTS.md'), 'outside instructions\n');
+  try {
+    run(invocation, ['agents', '--project', '..']);
+    assert.equal(fs.readFileSync(path.join(project, 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(parent, 'AGENTS.md'), 'utf8'), 'outside instructions\n');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('CLI help documents project instruction ownership, boundaries, and include syntax', () => {
+  const root = createRepository();
+  try {
+    const help = run(root, ['--help']);
+    assert.match(help, /skillshop agents init creates a neutral \.agents\/instructions\/AGENTS\.template\.md/);
+    assert.match(help, /Plain skillshop agents keeps the bounded bundled behavior/);
+    assert.match(help, /nearest Git\/worktree root, or the current directory outside Git/);
+    assert.match(help, /--project selects another directory relative to the current working directory/);
+    assert.match(help, /paths containing symlink components, including dangling links, are rejected/);
+    assert.match(help, /\{\{ include "name\.block\.md" \}\}/);
+    assert.match(help, /\{\{ blocks \}\} for unreferenced blocks/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('local instruction output and fragment sources cannot escape through symlinks', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-symlink-'));
+  const root = path.join(parent, 'project');
+  const outside = path.join(parent, 'outside');
+  const outsideMissing = path.join(parent, 'outside-missing.md');
+  fs.mkdirSync(root);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  fs.writeFileSync(outside, 'outside instructions\n');
+  fs.symlinkSync(outside, path.join(root, 'AGENTS.md'));
+  try {
+    const result = spawnSync(process.execPath, [cliPath, 'agents'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home') }
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /local agents instructions resolves outside the project/);
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'outside instructions\n');
+
+    fs.unlinkSync(path.join(root, 'AGENTS.md'));
+    const sourcePath = path.join(root, 'outside.block.md');
+    fs.symlinkSync(outside, sourcePath);
+    const sourceResult = spawnSync(process.execPath, [cliPath, 'agents'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home') }
+    });
+    assert.equal(sourceResult.status, 1);
+    assert.match(sourceResult.stderr, /local instruction source outside\.block\.md resolves outside the project/);
+    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'outside instructions\n');
+
+    fs.unlinkSync(sourcePath);
+    fs.symlinkSync(outsideMissing, path.join(root, 'AGENTS.md'));
+    const danglingOutputResult = spawnSync(process.execPath, [cliPath, 'agents'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home') }
+    });
+    assert.equal(danglingOutputResult.status, 1);
+    assert.match(danglingOutputResult.stderr, /local agents instructions contains a symlink path component|project agents output contains a symlink path component/);
+    assert.ok(!fs.existsSync(outsideMissing));
+
+    fs.unlinkSync(path.join(root, 'AGENTS.md'));
+    fs.symlinkSync(outsideMissing, sourcePath);
+    const danglingSourceResult = spawnSync(process.execPath, [cliPath, 'agents'], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home') }
+    });
+    assert.equal(danglingSourceResult.status, 1);
+    assert.match(danglingSourceResult.stderr, /local instruction source outside\.block\.md contains a symlink path component/);
+    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+    assert.ok(!fs.existsSync(outsideMissing));
+
+    fs.unlinkSync(sourcePath);
+    const outsideDirectory = path.join(parent, 'outside-directory');
+    const linkedDirectory = path.join(root, 'linked-directory');
+    fs.mkdirSync(outsideDirectory);
+    fs.writeFileSync(path.join(outsideDirectory, 'AGENTS.md'), 'external directory instructions\n');
+    fs.symlinkSync(outsideDirectory, linkedDirectory, 'dir');
+    const linkedParentResult = spawnSync(process.execPath, [cliPath, 'agents', '--project', root], {
+      cwd: linkedDirectory,
+      encoding: 'utf8',
+      env: { ...process.env, SKILLZ_HOME: path.join(root, '.git', 'skillshop-test-home') }
+    });
+    assert.equal(linkedParentResult.status, 0, linkedParentResult.stderr);
+    assert.equal(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), `${agentsBlock}\n`);
+    assert.equal(fs.readFileSync(path.join(outsideDirectory, 'AGENTS.md'), 'utf8'), 'external directory instructions\n');
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('project agents init preserves existing guidance and never overwrites initialized sources', () => {
+  const root = createRepository();
+  const outputPath = path.join(root, 'AGENTS.md');
+  const templatePath = path.join(root, '.agents', 'instructions', 'AGENTS.template.md');
+  const previousGuidance = `before\n\n${agentsBlock}\n\nafter\n`;
+  try {
+    fs.writeFileSync(outputPath, previousGuidance);
+    const initialized = runInteractive(root, ['agents', 'init'], '');
+    assert.equal(initialized.status, 0, initialized.stderr);
+    const initialTemplate = fs.readFileSync(templatePath, 'utf8');
+    assert.equal(initialTemplate, '# Project instructions\n\n{{ blocks }}\n');
+    assert.doesNotMatch(initialTemplate, /skeptical, questioning|Baseline tone/);
+
+    const firstOutput = fs.readFileSync(outputPath, 'utf8');
+    assert.ok(firstOutput.startsWith(previousGuidance));
+    assert.match(firstOutput, /<!-- skillshop project agents: begin v/);
+    assert.match(firstOutput, /# Project instructions/);
+    assert.match(firstOutput, /<!-- skillshop agents: begin v/);
+
+    const ownedTemplate = '# Custom project template\n\n{{ blocks }}\n';
+    fs.writeFileSync(templatePath, ownedTemplate);
+    fs.writeFileSync(path.join(path.dirname(templatePath), 'policy.block.md'), 'Local project policy\n');
+    const repeated = runInteractive(root, ['agents', 'init'], '');
+    assert.equal(repeated.status, 0, repeated.stderr);
+    assert.equal(fs.readFileSync(templatePath, 'utf8'), ownedTemplate);
+    assert.match(fs.readFileSync(outputPath, 'utf8'), /# Custom project template\n\nLocal project policy/);
+    assert.match(fs.readFileSync(outputPath, 'utf8'), /<!-- skillshop agents: begin v/);
+    assert.match(fs.readFileSync(outputPath, 'utf8'), /before\n\n/);
+    assert.match(fs.readFileSync(outputPath, 'utf8'), /\nafter\n/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('project render composes quoted and legacy includes literally and updates source edits/removals', () => {
+  const root = createRepository();
+  const sourceDirectory = path.join(root, '.agents', 'instructions');
+  const templatePath = path.join(sourceDirectory, 'AGENTS.template.md');
+  const outputPath = path.join(root, 'AGENTS.md');
+  const template = [
+    'Project header',
+    '',
+    '{{ include "first.block.md" }}',
+    '{{ include \'second.block.md\' }}',
+    '{{ fragments["third.block.md"] }}',
+    "{{ fragments['fourth.block.md'] }}",
+    '{{ blocks }}',
+    ''
+  ].join('\n');
+  try {
+    run(root, ['agents', 'init']);
+    fs.writeFileSync(templatePath, template);
+    fs.writeFileSync(path.join(sourceDirectory, 'first.block.md'), 'First source\n');
+    fs.writeFileSync(path.join(sourceDirectory, 'second.block.md'), 'Second source\n');
+    fs.writeFileSync(path.join(sourceDirectory, 'third.block.md'), 'Third source\n');
+    fs.writeFileSync(path.join(sourceDirectory, 'fourth.block.md'), 'Literal {{ blocks }} {{ include "missing.block.md" }}\n');
+    fs.writeFileSync(path.join(sourceDirectory, 'fifth.block.md'), 'Aggregate source\n');
+
+    assert.match(run(root, ['agents']), /Refreshed project agents instructions/);
+    const firstOutput = fs.readFileSync(outputPath, 'utf8');
+    assert.match(firstOutput, /First source\nSecond source\nThird source\nLiteral \{\{ blocks \}\} \{\{ include "missing\.block\.md" \}\}\nAggregate source/);
+    assert.doesNotMatch(firstOutput, /skeptical, questioning|Baseline tone/);
+    assert.match(run(root, ['agents']), /already current/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), firstOutput);
+
+    fs.writeFileSync(path.join(sourceDirectory, 'first.block.md'), 'Edited first source\n');
+    assert.match(run(root, ['agents']), /Refreshed project agents instructions/);
+    let editedOutput = fs.readFileSync(outputPath, 'utf8');
+    assert.match(editedOutput, /Edited first source/);
+    assert.doesNotMatch(editedOutput, /First source\n/);
+
+    fs.rmSync(path.join(sourceDirectory, 'fifth.block.md'));
+    run(root, ['agents']);
+    editedOutput = fs.readFileSync(outputPath, 'utf8');
+    assert.doesNotMatch(editedOutput, /Aggregate source/);
+    assert.match(editedOutput, /Second source/);
+
+    const beforeMissingInclude = editedOutput;
+    fs.rmSync(path.join(sourceDirectory, 'second.block.md'));
+    const missingInclude = runInteractive(root, ['agents'], '');
+    assert.equal(missingInclude.status, 1);
+    assert.match(missingInclude.stderr, /missing fragment: second\.block\.md/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), beforeMissingInclude);
+
+    fs.writeFileSync(templatePath, template.replace("{{ include 'second.block.md' }}\n", ''));
+    run(root, ['agents']);
+    const removedOutput = fs.readFileSync(outputPath, 'utf8');
+    assert.doesNotMatch(removedOutput, /Second source/);
+    assert.match(removedOutput, /Edited first source/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('project agents check is read-only for current, stale, and missing output', () => {
+  const root = createRepository();
+  const outputPath = path.join(root, 'AGENTS.md');
+  const sourceDirectory = path.join(root, '.agents', 'instructions');
+  const templatePath = path.join(sourceDirectory, 'AGENTS.template.md');
+  try {
+    const uninitializedCheck = runInteractive(root, ['agents', '--check'], '');
+    assert.equal(uninitializedCheck.status, 1);
+    assert.ok(!fs.existsSync(path.join(root, '.agents')));
+    assert.ok(!fs.existsSync(outputPath));
+
+    run(root, ['agents', 'init']);
+    const currentOutput = fs.readFileSync(outputPath, 'utf8');
+    const currentCheck = runInteractive(root, ['agents', '--check'], '');
+    assert.equal(currentCheck.status, 0, currentCheck.stderr);
+    assert.match(currentCheck.stdout, /are current/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), currentOutput);
+
+    fs.writeFileSync(templatePath, '# Changed source\n\n{{ blocks }}\n');
+    const staleCheck = runInteractive(root, ['agents', '--check'], '');
+    assert.equal(staleCheck.status, 1);
+    assert.match(staleCheck.stderr, /are stale/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), currentOutput);
+
+    fs.rmSync(outputPath);
+    const missingCheck = runInteractive(root, ['agents', '--check'], '');
+    assert.equal(missingCheck.status, 1);
+    assert.match(missingCheck.stderr, /are missing/);
+    assert.ok(!fs.existsSync(outputPath));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('plain agents does not fall back to bundled guidance after project initialization loses its template', () => {
+  const root = createRepository();
+  const sourceDirectory = path.join(root, '.agents', 'instructions');
+  const templatePath = path.join(sourceDirectory, 'AGENTS.template.md');
+  const outputPath = path.join(root, 'AGENTS.md');
+  try {
+    run(root, ['agents', 'init']);
+    const initializedOutput = fs.readFileSync(outputPath, 'utf8');
+    fs.rmSync(templatePath);
+
+    const missingTemplate = runInteractive(root, ['agents'], '');
+    assert.equal(missingTemplate.status, 1);
+    assert.match(missingTemplate.stderr, /project instruction template is missing/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), initializedOutput);
+    assert.doesNotMatch(fs.readFileSync(outputPath, 'utf8'), /### Baseline tone/);
+
+    fs.rmSync(sourceDirectory, { recursive: true });
+    const missingSource = runInteractive(root, ['agents'], '');
+    assert.equal(missingSource.status, 1);
+    assert.match(missingSource.stderr, /project instruction template is missing/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), initializedOutput);
+    assert.doesNotMatch(fs.readFileSync(outputPath, 'utf8'), /### Baseline tone/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('invalid project templates fail before changing generated output', () => {
+  const root = createRepository();
+  const sourceDirectory = path.join(root, '.agents', 'instructions');
+  const templatePath = path.join(sourceDirectory, 'AGENTS.template.md');
+  const outputPath = path.join(root, 'AGENTS.md');
+  try {
+    run(root, ['agents', 'init']);
+    fs.writeFileSync(path.join(sourceDirectory, 'valid.block.md'), 'Valid content\n');
+    run(root, ['agents']);
+    const previousOutput = fs.readFileSync(outputPath, 'utf8');
+
+    fs.writeFileSync(templatePath, 'Invalid {{ expression }}\n');
+    let result = runInteractive(root, ['agents'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /invalid fragment reference/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), previousOutput);
+
+    fs.writeFileSync(templatePath, '{{ include "missing.block.md" }}\n');
+    result = runInteractive(root, ['agents'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing fragment: missing\.block\.md/);
+    assert.equal(fs.readFileSync(outputPath, 'utf8'), previousOutput);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('project instruction setup rejects live and dangling source/output symlinks', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-project-symlink-'));
+  const root = path.join(parent, 'project');
+  const outside = path.join(parent, 'outside');
+  const outsideMissing = path.join(parent, 'outside-missing');
+  fs.mkdirSync(root);
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'AGENTS.template.md'), 'External template\n');
+  try {
+    fs.mkdirSync(path.join(root, '.agents'));
+    fs.symlinkSync(outside, path.join(root, '.agents', 'instructions'), 'dir');
+    let result = runInteractive(root, ['agents', 'init'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /project instruction source directory resolves outside the project/);
+    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+    assert.equal(fs.readFileSync(path.join(outside, 'AGENTS.template.md'), 'utf8'), 'External template\n');
+
+    fs.unlinkSync(path.join(root, '.agents', 'instructions'));
+    fs.symlinkSync(outsideMissing, path.join(root, '.agents', 'instructions'));
+    result = runInteractive(root, ['agents', 'init'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /project instruction source directory contains a symlink path component/);
+    assert.ok(!fs.existsSync(outsideMissing));
+    assert.ok(!fs.existsSync(path.join(root, 'AGENTS.md')));
+
+    fs.unlinkSync(path.join(root, '.agents', 'instructions'));
+    fs.mkdirSync(path.join(root, '.agents', 'instructions'), { recursive: true });
+    fs.symlinkSync(outsideMissing, path.join(root, 'AGENTS.md'));
+    result = runInteractive(root, ['agents', 'init'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /project agents output contains a symlink path component/);
+    assert.ok(!fs.existsSync(outsideMissing));
+    assert.ok(!fs.existsSync(path.join(root, '.agents', 'instructions', 'AGENTS.template.md')));
+  } finally {
+    fs.rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('project agents commands bypass legacy skill and registry reconciliation', () => {
+  const root = createRepository();
+  const skillshopHome = path.join(root, '.git', 'skillshop-test-home');
+  const excludePath = path.join(root, '.git', 'info', 'exclude');
+  const stateFiles = [
+    path.join(root, '.skillshop-lock'),
+    path.join(skillshopHome, 'repositories.json'),
+    path.join(skillshopHome, 'global-skills.json'),
+    excludePath
+  ];
+  const state = ['broken local lock\n', 'broken repository registry\n', 'broken global lock\n', '# preserved exclude\n'];
+  try {
+    fs.mkdirSync(skillshopHome, { recursive: true });
+    for (let index = 0; index < stateFiles.length; index += 1) {
+      fs.writeFileSync(stateFiles[index], state[index]);
+    }
+    const init = runInteractive(root, ['agents', 'init'], '');
+    assert.equal(init.status, 0, init.stderr);
+    const current = runInteractive(root, ['agents', '--check'], '');
+    assert.equal(current.status, 0, current.stderr);
+    const render = runInteractive(root, ['agents'], '');
+    assert.equal(render.status, 0, render.stderr);
+    for (let index = 0; index < stateFiles.length; index += 1) {
+      assert.equal(fs.readFileSync(stateFiles[index], 'utf8'), state[index]);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('agents check remains isolated when project flags precede the command', () => {
+  const leadingProjectOptions = [
+    ['--project', '.', 'agents', '--check'],
+    ['--project=.', 'agents', '--check']
+  ];
+  for (const args of leadingProjectOptions) {
+    const root = createRepository();
+    const outputPath = path.join(root, 'AGENTS.md');
+    const templatePath = path.join(root, '.agents', 'instructions', 'AGENTS.template.md');
+    const home = path.join(root, '.git', 'skillshop-test-home');
+    const statePaths = [
+      path.join(root, '.skillshop-lock'),
+      path.join(home, 'repositories.json'),
+      path.join(home, 'global-skills.json'),
+      path.join(root, '.git', 'info', 'exclude')
+    ];
+    const state = [
+      '{ malformed local lock\n',
+      '{ malformed repository registry\n',
+      '{ malformed global skill state\n',
+      '# User exclude\n/preserved\n'
+    ];
+
+    try {
+      run(root, ['agents', 'init']);
+      fs.mkdirSync(home, { recursive: true });
+      for (let index = 0; index < statePaths.length; index += 1) {
+        fs.writeFileSync(statePaths[index], state[index]);
+      }
+      const outputBefore = fs.readFileSync(outputPath, 'utf8');
+      const templateBefore = fs.readFileSync(templatePath, 'utf8');
+      const result = runInteractive(root, args, '');
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /are current/);
+      assert.equal(fs.readFileSync(outputPath, 'utf8'), outputBefore);
+      assert.equal(fs.readFileSync(templatePath, 'utf8'), templateBefore);
+      for (let index = 0; index < statePaths.length; index += 1) {
+        assert.equal(fs.readFileSync(statePaths[index], 'utf8'), state[index]);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 });
 
@@ -785,7 +1228,7 @@ test('every listed registry skill has author and version metadata', () => {
 });
 
 test('every command repairs its own metadata without replacing custom content or adopting other skills', async (t) => {
-  for (const args of [[], ['--help'], ['--version'], ['list'], ['init'], ['config', 'agents'], ['agents'], ['library', 'list'], ['--unknown']]) {
+  for (const args of [[], ['--help'], ['--version'], ['list'], ['init'], ['config', 'agents'], ['library', 'list'], ['--unknown']]) {
     await t.test(args.join(' ') || 'no arguments', () => {
       const root = createRepository();
       try {

@@ -48,6 +48,66 @@ test('renders explicit named fragments at their declared positions', () => {
   assert.equal(content, 'A\n\nB\n\nC\n\nD\n');
 });
 
+test('include renders quoted filenames at their declared positions', () => {
+  const content = compose({
+    'AGENTS.md': `A\n\n{{ include "b.block.md" }}\n\nC\n\n{{include   'd.block.md'}}\n`,
+    'b.block.md': 'B\n',
+    'd.block.md': 'D\n'
+  });
+  assert.equal(content, 'A\n\nB\n\nC\n\nD\n');
+});
+
+test('includes and legacy references share aggregate exclusion and preserve repeats', () => {
+  const content = compose({
+    'AGENTS.md': '{{ blocks }}\n{{ include "b.block.md" }} {{ fragments["c.block.md"] }} {{ include "b.block.md" }}\n',
+    'a.block.md': 'A\n',
+    'b.block.md': 'B\n',
+    'c.block.md': 'C\n'
+  });
+  assert.equal(content, 'A\nB C B\n');
+});
+
+test('include inserts block contents literally', () => {
+  const content = compose({
+    'AGENTS.md': '{{ include "b.block.md" }}\n',
+    'b.block.md': 'keep {{ include "missing.block.md" }} and {{ blocks }} literal\n'
+  });
+  assert.equal(content, 'keep {{ include "missing.block.md" }} and {{ blocks }} literal\n');
+});
+
+test('invalid include expressions report the source line and preferred syntax', () => {
+  const expressions = [
+    'include b.block.md',
+    'include "b.block.md\'',
+    'include ""',
+    'include"b.block.md"',
+    'include "b.block.md" extra',
+    'include "../b.block.md"',
+    'include "nested/b.block.md"',
+    'include "nested\\b.block.md"'
+  ];
+  for (const expression of expressions) {
+    withContentDirectory({ 'AGENTS.md': `A\n{{ ${expression} }}\n` }, (directory) => {
+      throwsAgentsInstructions(
+        () => composeAgentsInstructions(directory),
+        /invalid fragment reference .* at line 2.*use \{\{ include "name\.block\.md" \}\}/
+      );
+    });
+  }
+});
+
+test('include rejects missing fragments and existing non-block files', () => {
+  withContentDirectory({ 'AGENTS.md': '{{ include "missing.block.md" }}\n' }, (directory) => {
+    throwsAgentsInstructions(() => composeAgentsInstructions(directory), /missing fragment: missing\.block\.md/);
+  });
+  withContentDirectory(
+    { 'AGENTS.md': '{{ include "notes.txt" }}\n', 'notes.txt': 'N\n' },
+    (directory) => {
+      throwsAgentsInstructions(() => composeAgentsInstructions(directory), /not a \*\.block\.md fragment/);
+    }
+  );
+});
+
 test('aggregate renders unreferenced blocks in deterministic filename order', () => {
   const content = compose({
     'AGENTS.md': '{{ blocks }}\n',

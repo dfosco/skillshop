@@ -6,6 +6,7 @@ export class AgentsInstructionsError extends Error {}
 
 const blockSuffix = '.block.md';
 const referencePattern = /\{\{\s*([^{}]+?)\s*\}\}/g;
+const includePattern = /^include\s+(["'])([^"']+)\1$/;
 const namedReferencePattern = /^fragments\s*\[\s*(["'])([^"'\[\]]+)\1\s*\]$/;
 const aggregateExpression = 'blocks';
 const regionBeginPrefix = '<!-- skillshop agents: begin v';
@@ -13,6 +14,9 @@ const regionBeginPattern = /^<!-- (?:skillshop|skillz) agents: begin v\S+ -->$/;
 const regionEndLine = '<!-- skillshop agents: end -->';
 const oldRegionEndLine = '<!-- skillz agents: end -->';
 const legacyMarkerPattern = /^<!-- skillz agents: AGENTS\.md@\S+ -->$/;
+const projectRegionBeginPrefix = '<!-- skillshop project agents: begin v';
+const projectRegionBeginPattern = /^<!-- skillshop project agents: begin v\S+ -->$/;
+const projectRegionEndLine = '<!-- skillshop project agents: end -->';
 const fragmentsBegin = '<!-- skillshop fragments: begin -->';
 const fragmentsEnd = '<!-- skillshop fragments: end -->';
 
@@ -32,12 +36,12 @@ export function discoverBlocks(contentDirectory) {
 function invalidReference(expression, line) {
   return new AgentsInstructionsError(
     `invalid fragment reference {{ ${expression} }} at line ${line} of the agents base template; ` +
-      'use {{ fragments["name.block.md"] }} or {{ blocks }}'
+      'use {{ include "name.block.md" }} or {{ blocks }}'
   );
 }
 
-export function composeAgentsInstructions(contentDirectory) {
-  const basePath = path.join(contentDirectory, 'AGENTS.md');
+export function composeAgentsInstructions(contentDirectory, baseFileName = 'AGENTS.md') {
+  const basePath = path.join(contentDirectory, baseFileName);
   if (!fs.existsSync(basePath)) {
     throw new AgentsInstructionsError(`missing agents base template: ${basePath}`);
   }
@@ -54,7 +58,7 @@ export function composeAgentsInstructions(contentDirectory) {
       references.push({ kind: 'aggregate', start: match.index, end: match.index + match[0].length });
       continue;
     }
-    const named = expression.match(namedReferencePattern);
+    const named = expression.match(includePattern) ?? expression.match(namedReferencePattern);
     if (!named || named[2].includes('/') || named[2].includes('\\')) {
       throw invalidReference(expression, line);
     }
@@ -89,6 +93,39 @@ export function composeAgentsInstructions(contentDirectory) {
   content += base.slice(cursor);
 
   return { content };
+}
+
+export function applyProjectInstructions(existing, composed, version) {
+  const composedText = composed.trimEnd();
+  const region = `${projectRegionBeginPrefix}${version} -->\n${composedText}\n${projectRegionEndLine}`;
+  const lines = existing.split('\n');
+  const begins = [];
+  const ends = [];
+  lines.forEach((line, index) => {
+    if (projectRegionBeginPattern.test(line)) begins.push(index);
+    else if (line === projectRegionEndLine) ends.push(index);
+  });
+
+  if (begins.length !== ends.length || begins.length > 1 || (begins.length && begins[0] >= ends[0])) {
+    throw new AgentsInstructionsError('project agents markers are malformed');
+  }
+  if (!begins.length) return { action: 'installed', text: appendRegion(existing, region) };
+
+  const [start] = begins;
+  const [end] = ends;
+  const installedVersion = lines[start].match(/<!-- skillshop project agents: begin v(\S+) -->/)[1];
+  const inner = lines.slice(start + 1, end).join('\n');
+  if (installedVersion === version && inner === composedText && lines[end] === projectRegionEndLine) {
+    return { action: 'unchanged', text: existing };
+  }
+  return {
+    action: 'refreshed',
+    text: [...lines.slice(0, start), ...region.split('\n'), ...lines.slice(end + 1)].join('\n')
+  };
+}
+
+export function hasProjectInstructions(existing) {
+  return existing.split('\n').some((line) => projectRegionBeginPattern.test(line) || line === projectRegionEndLine);
 }
 
 function regionText(version, composed) {

@@ -3,10 +3,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { AgentsInstructionsError, applyInstructions, applyLocalFragments, composeAgentsInstructions } from './agents-instructions.js';
+import {
+  AgentsInstructionsError,
+  applyInstructions,
+  applyLocalFragments,
+  applyProjectInstructions,
+  composeAgentsInstructions,
+  hasProjectInstructions
+} from './agents-instructions.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const skillsContentRoot = path.join(packageRoot, 'skills-content');
@@ -21,6 +28,11 @@ const excludeBlockStart = '# >>> skillshop managed dependencies >>>';
 const excludeBlockEnd = '# <<< skillshop managed dependencies <<<';
 const legacyExcludeBlockStart = '# >>> skillz managed dependencies >>>';
 const legacyExcludeBlockEnd = '# <<< skillz managed dependencies <<<';
+const projectTemplateDirectory = path.join('.agents', 'instructions');
+const projectTemplateName = 'AGENTS.template.md';
+const defaultProjectTemplate = '# Project instructions\n\n{{ blocks }}\n';
+const internalUpgradeRefreshCommand = '__skillshop_upgrade_refresh';
+const internalUpgradeRefreshToken = 'skillshop-managed-upgrade-v1';
 const globalAgentsTargets = [
   path.join('.codex', 'AGENTS.md'),
   path.join('.agents', 'AGENTS.md'),
@@ -107,7 +119,9 @@ function printHelp() {
   console.log(`Usage:
   skillshop init
   skillshop config agents
-  skillshop agents [--global]
+  skillshop agents init [--project <directory>]
+  skillshop agents [--project <directory>] [--check]
+  skillshop agents --global
   skillshop <name> [--version <version>] [--global]
   skillshop install <name> [--version <version>] [--global]
   skillshop uninstall <name> [--global]
@@ -119,8 +133,21 @@ function printHelp() {
 
 Install, uninstall, and update skills from the local registry.
 
+Agent instructions:
+  skillshop agents init creates a neutral .agents/instructions/AGENTS.template.md and renders it into a separate managed region in the project-root AGENTS.md. Existing text and prior managed guidance are preserved. Edit the template and sibling *.block.md sources, not the generated region.
+  Plain skillshop agents keeps the bounded bundled behavior until project sources exist; afterward it renders project sources. Missing sources in an initialized project are errors.
+  skillshop agents --check reports whether generated output is current and never writes. skillshop agents --global retains user-level instruction updates.
+  The default boundary is the nearest Git/worktree root, or the current directory outside Git. --project selects another directory relative to the current working directory. Nested projects need an explicit selection.
+  Source, block, template, and output paths containing symlink components, including dangling links, are rejected.
+  Templates accept {{ include "name.block.md" }}, {{ include 'name.block.md' }}, legacy {{ fragments["name.block.md"] }}, and {{ blocks }} for unreferenced blocks. Inserted block text is literal.
+
+Upgrade:
+  skillshop upgrade updates the npm installation that supplied the CLI, then refreshes recorded Skillshop-managed copies with the newly installed CLI. skillshop init is optional and upgrade does not generate AGENTS.md files.
+
 Options:
   -g, --global             Use configured system skill directories without a project lockfile
+      --project <directory> Select the agents boundary relative to the current directory
+      --check               Check project-generated instructions without writing
       --push               Update every registered repository
   -v, --version <version>  Require an exact skill version
   -h, --help               Show this help
@@ -775,28 +802,86 @@ function installGlobal(name, requestedVersion) {
   }
 }
 
-function nearestAgentsFile(cwd) {
-  let directory = path.resolve(cwd);
-  while (true) {
+function instructionProjectRoot(cwd, selectedProject) {
+  if (selectedProject) {
+    const selected = path.resolve(cwd, selectedProject);
+    let stats;
+    try {
+      stats = fs.statSync(selected);
+    } catch {
+      throw new CliError(`project directory does not exist: ${selected}`);
+    }
+    if (!stats.isDirectory()) throw new CliError(`project path is not a directory: ${selected}`);
+    return canonicalPath(selected);
+  }
+
+  return canonicalPath(projectRoot(cwd, { required: false }) ?? cwd);
+}
+
+function isWithinDirectory(root, target) {
+  const relative = path.relative(root, target);
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
+}
+
+function nearestAgentsFile(cwd, root) {
+  const start = canonicalPath(cwd);
+  let directory = isWithinDirectory(root, start) ? start : root;
+  while (isWithinDirectory(root, directory)) {
     const candidate = path.join(directory, 'AGENTS.md');
     if (fs.existsSync(candidate)) return candidate;
-    const parent = path.dirname(directory);
-    if (parent === directory) return null;
-    directory = parent;
+    if (directory === root) break;
+    directory = path.dirname(directory);
+  }
+  return path.join(root, 'AGENTS.md');
+}
+
+function assertLocalInstructionSources(root, contentDirectory) {
+  assertNoInstructionSymlink(root, contentDirectory, 'local instruction source directory');
+  if (!fs.existsSync(contentDirectory)) return;
+  for (const entry of fs.readdirSync(contentDirectory, { withFileTypes: true })) {
+    if (entry.name.endsWith('.block.md')) {
+      const sourcePath = path.join(contentDirectory, entry.name);
+      const label = `local instruction source ${entry.name}`;
+      assertLocalDestination(root, sourcePath, label);
+      assertNoInstructionSymlink(root, sourcePath, label);
+    }
   }
 }
 
-function installAgents(cwd, globalInstall) {
+function assertNoInstructionSymlink(root, target, label) {
+  const boundary = path.resolve(root);
+  const absoluteTarget = path.resolve(target);
+  const relative = path.relative(boundary, absoluteTarget);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new CliError(`${label} resolves outside the project`);
+  }
+
+  let current = boundary;
+  for (const segment of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) {
+        throw new CliError(`${label} contains a symlink path component`);
+      }
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      if (error.code === 'ENOENT') break;
+      throw error;
+    }
+  }
+}
+
+function installAgents(cwd, globalInstall, selectedProject) {
   const composed = composeAgentsInstructions(agentsContentRoot);
   const targetPaths = [];
+  const root = globalInstall ? null : instructionProjectRoot(cwd, selectedProject);
   if (globalInstall) {
     targetPaths.push(...globalAgentsTargets.map((target) => path.join(os.homedir(), target)));
   } else {
-    const targetPath = nearestAgentsFile(cwd);
-    if (!targetPath) {
-      console.log(`No AGENTS.md found at or above ${cwd}`);
-      return;
-    }
+    const targetPath = nearestAgentsFile(cwd, root);
+    assertLocalDestination(root, targetPath, 'local agents instructions');
+    assertNoInstructionSymlink(root, targetPath, 'local agents instructions');
+    assertLocalInstructionSources(root, path.dirname(targetPath));
     targetPaths.push(targetPath);
   }
 
@@ -822,6 +907,97 @@ function installAgents(cwd, globalInstall) {
         : `Installed agents instructions at ${targetPath}`
     );
   }
+}
+
+function projectInstructionPaths(cwd, selectedProject) {
+  const root = instructionProjectRoot(cwd, selectedProject);
+  const sourceDirectory = path.join(root, projectTemplateDirectory);
+  const templatePath = path.join(sourceDirectory, projectTemplateName);
+  const outputPath = path.join(root, 'AGENTS.md');
+  const paths = [
+    [sourceDirectory, 'project instruction source directory'],
+    [templatePath, 'project instruction template'],
+    [outputPath, 'project agents output']
+  ];
+  for (const [target, label] of paths) {
+    assertLocalDestination(root, target, label);
+    assertNoInstructionSymlink(root, target, label);
+  }
+
+  if (fs.existsSync(sourceDirectory) && !fs.statSync(sourceDirectory).isDirectory()) {
+    throw new CliError(`project instruction source path is not a directory: ${sourceDirectory}`);
+  }
+  if (fs.existsSync(templatePath) && !fs.statSync(templatePath).isFile()) {
+    throw new CliError(`project instruction template is not a file: ${templatePath}`);
+  }
+  if (fs.existsSync(outputPath) && !fs.statSync(outputPath).isFile()) {
+    throw new CliError(`project agents output is not a file: ${outputPath}`);
+  }
+  if (fs.existsSync(sourceDirectory)) {
+    for (const entry of fs.readdirSync(sourceDirectory, { withFileTypes: true })) {
+      if (!entry.name.endsWith('.block.md')) continue;
+      const sourcePath = path.join(sourceDirectory, entry.name);
+      const label = `project instruction source ${entry.name}`;
+      assertLocalDestination(root, sourcePath, label);
+      assertNoInstructionSymlink(root, sourcePath, label);
+    }
+  }
+
+  return { root, sourceDirectory, templatePath, outputPath };
+}
+
+function renderProjectAgents(cwd, selectedProject, { initialize = false, check = false } = {}) {
+  let paths = projectInstructionPaths(cwd, selectedProject);
+  if (initialize) {
+    fs.mkdirSync(paths.sourceDirectory, { recursive: true });
+    if (!fs.existsSync(paths.templatePath)) {
+      fs.writeFileSync(paths.templatePath, defaultProjectTemplate);
+    }
+    paths = projectInstructionPaths(cwd, selectedProject);
+  }
+
+  if (!fs.existsSync(paths.templatePath)) {
+    throw new CliError(`project instruction template is missing; run "skillshop agents init" first: ${paths.templatePath}`);
+  }
+
+  const composed = composeAgentsInstructions(paths.sourceDirectory, projectTemplateName).content;
+  const existing = fs.existsSync(paths.outputPath) ? fs.readFileSync(paths.outputPath, 'utf8') : '';
+  const planned = applyProjectInstructions(existing, composed, packageJson.version);
+
+  if (check) {
+    if (fs.existsSync(paths.outputPath) && planned.text === existing) {
+      console.log(`Project agents instructions are current at ${paths.outputPath}`);
+      return;
+    }
+    console.error(
+      `Project agents instructions are ${fs.existsSync(paths.outputPath) ? 'stale' : 'missing'} at ${paths.outputPath}`
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (planned.text === existing) {
+    console.log(`Project agents instructions already current at ${paths.outputPath}`);
+    return;
+  }
+  fs.writeFileSync(paths.outputPath, planned.text);
+  console.log(`${planned.action === 'refreshed' ? 'Refreshed' : 'Rendered'} project agents instructions at ${paths.outputPath}`);
+}
+
+function projectAgentsConfigured(cwd, selectedProject) {
+  const root = instructionProjectRoot(cwd, selectedProject);
+  const sourceDirectory = path.join(root, projectTemplateDirectory);
+  const outputPath = path.join(root, 'AGENTS.md');
+  for (const candidate of [sourceDirectory, outputPath]) {
+    try {
+      const stat = fs.lstatSync(candidate);
+      if (candidate === sourceDirectory) return true;
+      if (stat.isFile() && hasProjectInstructions(fs.readFileSync(candidate, 'utf8'))) return true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return false;
 }
 
 function installLocal(name, requestedVersion, cwd) {
@@ -983,6 +1159,208 @@ function updateAllRepositories() {
   console.log(`Updated ${retained.length} registered ${retained.length === 1 ? 'repository' : 'repositories'}`);
 }
 
+function assertNoManagedSymlink(base, target, label) {
+  const boundary = path.resolve(base);
+  const absoluteTarget = path.resolve(target);
+  const relative = path.relative(boundary, absoluteTarget);
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new CliError(`${label} resolves outside its managed root`);
+  }
+
+  let current = boundary;
+  for (const segment of relative.split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) {
+        throw new CliError(`${label} contains a symlink path component`);
+      }
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      if (error.code === 'ENOENT') break;
+      throw error;
+    }
+  }
+}
+
+function replaceManagedSkillDirectory(sourceDir, targetDir) {
+  const temporaryDir = `${targetDir}.skillshop-upgrade-tmp-${process.pid}`;
+  const backupDir = `${targetDir}.skillshop-upgrade-backup-${process.pid}`;
+  fs.rmSync(temporaryDir, { recursive: true, force: true });
+  fs.rmSync(backupDir, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+  fs.cpSync(sourceDir, temporaryDir, { recursive: true, force: true });
+
+  const hadTarget = fs.existsSync(targetDir);
+  if (hadTarget) fs.renameSync(targetDir, backupDir);
+  try {
+    fs.renameSync(temporaryDir, targetDir);
+    fs.rmSync(backupDir, { recursive: true, force: true });
+  } catch (error) {
+    if (hadTarget && !fs.existsSync(targetDir) && fs.existsSync(backupDir)) {
+      fs.renameSync(backupDir, targetDir);
+    }
+    throw error;
+  } finally {
+    fs.rmSync(temporaryDir, { recursive: true, force: true });
+  }
+}
+
+function upgradeSummary() {
+  return { updated: 0, unchanged: 0, missing: 0, failed: [] };
+}
+
+function validateManagedCopy(root, target, name) {
+  assertNoManagedSymlink(root, target, `managed ${name} copy`);
+  let targetStats;
+  try {
+    targetStats = fs.lstatSync(target);
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  if (!targetStats.isDirectory()) throw new CliError(`${target} is not a managed skill directory`);
+
+  const manifestPath = path.join(target, 'SKILL.md');
+  assertNoManagedSymlink(root, manifestPath, `managed ${name} manifest`);
+  let manifestStats;
+  try {
+    manifestStats = fs.lstatSync(manifestPath);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new CliError(`${manifestPath} is missing from a recorded skill copy`);
+    throw error;
+  }
+  if (!manifestStats.isFile()) throw new CliError(`${manifestPath} is not a regular skill manifest`);
+  return true;
+}
+
+function refreshManagedLock(root, lock, { global = false, summary }) {
+  let changed = false;
+  for (const name of Object.keys(lock.skills).sort()) {
+    const entry = lock.skills[name];
+    try {
+      const metadata = skillMetadata(name);
+      const targets = global ? globalTargets(name, entry) : lockedTargets(root, name, entry);
+      const base = global ? os.homedir() : root;
+      const existingTargets = [];
+      for (const target of targets) {
+        if (validateManagedCopy(base, target, name)) existingTargets.push(target);
+        else summary.missing += 1;
+      }
+
+      if (!existingTargets.length) {
+        delete lock.skills[name];
+        changed = true;
+        continue;
+      }
+
+      const successfulTargets = [];
+      let skillFailed = false;
+      for (const target of existingTargets) {
+        const recordedVersion = global ? entry.copies?.[target]?.version : entry.version;
+        if (recordedVersion === metadata.version) {
+          summary.unchanged += 1;
+          successfulTargets.push(target);
+          continue;
+        }
+        try {
+          replaceManagedSkillDirectory(metadata.sourceDir, target);
+          summary.updated += 1;
+          successfulTargets.push(target);
+        } catch (error) {
+          summary.failed.push(`${name} at ${target}: ${error.message}`);
+          skillFailed = true;
+        }
+      }
+
+      if (global) {
+        const keptTargets = skillFailed ? targets : successfulTargets;
+        entry.paths = keptTargets;
+        entry.copies ??= {};
+        for (const target of successfulTargets) {
+          const previous = entry.copies[target] ?? {};
+          entry.copies[target] = { ...previous, author: metadata.author, version: metadata.version };
+        }
+        if (!skillFailed) changed = true;
+        if (!entry.paths.length) {
+          delete lock.skills[name];
+          changed = true;
+        }
+      } else if (!skillFailed) {
+        entry.paths = successfulTargets.map((target) => relativePath(root, target)).sort();
+        entry.author = metadata.author;
+        entry.version = metadata.version;
+        changed = true;
+      } else if (existingTargets.length !== targets.length) {
+        entry.paths = existingTargets.map((target) => relativePath(root, target)).sort();
+        changed = true;
+      }
+    } catch (error) {
+      summary.failed.push(`${name}: ${error.message}`);
+    }
+  }
+
+  if (changed) {
+    try {
+      if (global) writeGlobalSkills(lock);
+      else writeLock(root, lock);
+    } catch (error) {
+      summary.failed.push(`could not save ${global ? 'global skill manifest' : path.join(root, lockFileName)}: ${error.message}`);
+    }
+  }
+}
+
+function refreshManagedCopies(scope) {
+  const summary = upgradeSummary();
+  if (scope === 'local') {
+    const owner = localPackageOwner();
+    if (!owner) {
+      summary.failed.push('fresh Skillshop package is no longer attached to a local npm dependency');
+    } else {
+      try {
+        const lock = readLock(owner.root);
+        refreshManagedLock(owner.root, lock, { summary });
+      } catch (error) {
+        summary.failed.push(`${owner.root}: ${error.message}`);
+      }
+    }
+  } else if (scope === 'global') {
+    try {
+      const globalLock = readGlobalSkills();
+      refreshManagedLock(null, globalLock, { global: true, summary });
+    } catch (error) {
+      summary.failed.push(`global managed copies: ${error.message}`);
+    }
+
+    try {
+      const registry = readRegistry();
+      for (const root of registry.repositories) {
+        if (!hasLock(root)) continue;
+        try {
+          const lock = readLock(root);
+          refreshManagedLock(root, lock, { summary });
+        } catch (error) {
+          summary.failed.push(`${root}: ${error.message}`);
+        }
+      }
+    } catch (error) {
+      summary.failed.push(`registered project copies: ${error.message}`);
+    }
+  } else {
+    summary.failed.push(`unsupported managed-copy scope: ${scope}`);
+  }
+
+  console.log(
+    `Managed-copy refresh summary: ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.missing} missing paths pruned, ${summary.failed.length} failed.`
+  );
+  if (summary.failed.length) {
+    for (const failure of summary.failed) console.error(`skillshop: upgrade refresh: ${failure}`);
+    console.error('skillshop: npm upgrade succeeded, but managed-copy refresh was incomplete');
+    process.exitCode = 1;
+  } else {
+    console.log(`Refreshed Skillshop-managed copies for ${scope} scope.`);
+  }
+}
+
 const migrationSkipDirectories = new Set([
   '.git',
   '.skillshop',
@@ -1074,6 +1452,8 @@ function parseArgs(argv) {
   let pushUpdate = false;
   const agentsTargets = [];
   let requestedVersion = null;
+  let selectedProject = null;
+  let checkProject = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -1081,6 +1461,15 @@ function parseArgs(argv) {
       globalInstall = true;
     } else if (argument === '--push') {
       pushUpdate = true;
+    } else if (argument === '--check') {
+      checkProject = true;
+    } else if (argument === '--project') {
+      selectedProject = argv[index + 1];
+      if (!selectedProject) throw new CliError('--project requires a directory');
+      index += 1;
+    } else if (argument.startsWith('--project=')) {
+      selectedProject = argument.slice('--project='.length);
+      if (!selectedProject) throw new CliError('--project requires a directory');
     } else if (argument === '--codex' || argument === '--copilot') {
       throw new CliError(`${argument} is no longer supported; use agents --global`);
     } else if (argument === '--version' || argument === '-v') {
@@ -1097,7 +1486,15 @@ function parseArgs(argv) {
     }
   }
 
-  return { positional, globalInstall, pushUpdate, requestedVersion, agentsTargets: [...new Set(agentsTargets)] };
+  return {
+    positional,
+    globalInstall,
+    pushUpdate,
+    requestedVersion,
+    selectedProject,
+    checkProject,
+    agentsTargets: [...new Set(agentsTargets)]
+  };
 }
 
 function listSkills() {
@@ -1107,8 +1504,128 @@ function listSkills() {
   }
 }
 
+function packageDependencySection(manifest) {
+  for (const section of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    if (Object.hasOwn(manifest?.[section] ?? {}, 'skillshop')) return section;
+  }
+  return null;
+}
+
+function localPackageOwner() {
+  const installedPackageRoot = canonicalPath(packageRoot);
+  let current = path.dirname(installedPackageRoot);
+  while (true) {
+    const manifestPath = path.join(current, 'package.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const section = packageDependencySection(manifest);
+        const declaredInstall = path.join(current, 'node_modules', 'skillshop');
+        if (section && fs.existsSync(declaredInstall) && canonicalPath(declaredInstall) === installedPackageRoot) {
+          return { root: current, section };
+        }
+      } catch (error) {
+        if (error instanceof SyntaxError) throw new CliError(`cannot parse ${manifestPath}: ${error.message}`);
+        throw error;
+      }
+    }
+
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+function npmGlobalRoot() {
+  try {
+    return path.resolve(execFileSync('npm', ['root', '--global'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim());
+  } catch (error) {
+    const detail = error.stderr?.toString().trim();
+    throw new CliError(`cannot determine the active npm global package directory${detail ? `: ${detail}` : ''}`);
+  }
+}
+
+function npmPrefixFromRoot(globalRoot) {
+  const parent = path.dirname(globalRoot);
+  return path.basename(parent) === 'lib' ? path.dirname(parent) : parent;
+}
+
+function resolveUpgradeScope() {
+  const localOwner = localPackageOwner();
+  if (localOwner) return { type: 'local', root: localOwner.root, dependencySection: localOwner.section, packageRoot };
+
+  const insideNodeModules = canonicalPath(packageRoot).split(path.sep).includes('node_modules');
+  const activeGlobalRoot = npmGlobalRoot();
+  if (canonicalPath(path.join(activeGlobalRoot, 'skillshop')) === canonicalPath(packageRoot)) {
+    return { type: 'global', prefix: npmPrefixFromRoot(activeGlobalRoot), packageRoot };
+  }
+  if (insideNodeModules) {
+    throw new CliError(
+      `cannot match this installed Skillshop package to the active npm global prefix (${activeGlobalRoot}); no upgrade was run`
+    );
+  }
+
+  // Preserve the historical source-checkout behavior: install the package into
+  // the active npm global prefix without editing the checkout's package files.
+  return { type: 'global-checkout', packageRoot };
+}
+
+function runUpgradeInstall(scope) {
+  const args = scope.type === 'local'
+    ? ['install', `--save-${scope.dependencySection === 'dependencies' ? 'prod' : scope.dependencySection === 'devDependencies' ? 'dev' : scope.dependencySection === 'optionalDependencies' ? 'optional' : 'peer'}`, 'skillshop@latest']
+    : scope.type === 'global'
+      ? ['install', '--global', '--prefix', scope.prefix, 'skillshop@latest']
+      : ['install', '--global', 'skillshop@latest'];
+  try {
+    execFileSync('npm', args, {
+      cwd: scope.type === 'local' ? scope.root : process.cwd(),
+      stdio: 'inherit'
+    });
+  } catch (error) {
+    const status = Number.isInteger(error.status) ? ` (exit ${error.status})` : '';
+    throw new CliError(`npm upgrade failed${status}; managed copies were not refreshed`);
+  }
+}
+
+function freshUpgradePackageRoot(scope) {
+  if (scope.type !== 'global-checkout') return scope.packageRoot;
+  return path.join(npmGlobalRoot(), 'skillshop');
+}
+
 function upgrade() {
-  execFileSync('npm', ['install', '--global', 'skillshop'], { stdio: 'inherit' });
+  const scope = resolveUpgradeScope();
+  const scopeLabel = scope.type === 'local'
+    ? `project dependency in ${scope.root}`
+    : scope.type === 'global'
+      ? `global installation at ${scope.packageRoot}`
+      : 'global installation (source-checkout compatibility mode)';
+  console.log(`Upgrading Skillshop ${scopeLabel}...`);
+  runUpgradeInstall(scope);
+
+  let freshCliPath;
+  try {
+    freshCliPath = path.join(freshUpgradePackageRoot(scope), 'src', 'cli.js');
+    if (!fs.statSync(freshCliPath).isFile()) throw new Error('not a file');
+  } catch {
+    throw new CliError('npm upgrade succeeded, but the newly installed Skillshop CLI could not be found for managed-copy refresh');
+  }
+
+  const child = spawnSync(process.execPath, [freshCliPath, internalUpgradeRefreshCommand], {
+    cwd: scope.type === 'local' ? scope.root : process.cwd(),
+    env: {
+      ...process.env,
+      SKILLSHOP_INTERNAL_UPGRADE_TOKEN: internalUpgradeRefreshToken,
+      SKILLSHOP_INTERNAL_UPGRADE_SCOPE: scope.type === 'local' ? 'local' : 'global'
+    },
+    stdio: 'inherit'
+  });
+  if (child.error) {
+    throw new CliError(`npm upgrade succeeded, but fresh Skillshop managed-copy refresh could not start: ${child.error.message}`);
+  }
+  if (child.status !== 0) {
+    const status = child.status === null ? 'without an exit status' : `with exit ${child.status}`;
+    throw new CliError(`npm upgrade succeeded, but fresh Skillshop managed-copy refresh failed ${status}`);
+  }
 }
 
 async function main(argv) {
@@ -1121,8 +1638,24 @@ async function main(argv) {
     return;
   }
 
-  const { positional, globalInstall, pushUpdate, requestedVersion, agentsTargets } = parseArgs(argv);
+  const { positional, globalInstall, pushUpdate, requestedVersion, selectedProject, checkProject, agentsTargets } = parseArgs(argv);
   const command = positional[0];
+
+  if ((selectedProject || checkProject) && command !== 'agents') {
+    throw new CliError('--project and --check are only valid with agents');
+  }
+
+  if (command === internalUpgradeRefreshCommand) {
+    if (
+      process.env.SKILLSHOP_INTERNAL_UPGRADE_TOKEN !== internalUpgradeRefreshToken ||
+      positional.length !== 1 ||
+      requestedVersion || globalInstall || pushUpdate || selectedProject || checkProject || agentsTargets.length
+    ) {
+      throw new CliError('invalid internal upgrade continuation');
+    }
+    refreshManagedCopies(process.env.SKILLSHOP_INTERNAL_UPGRADE_SCOPE);
+    return;
+  }
 
   if (command === 'init') {
     if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
@@ -1178,10 +1711,32 @@ async function main(argv) {
   }
 
   if (command === 'agents') {
-    if (positional.length !== 1 || requestedVersion || pushUpdate) {
+    const initializeProject = positional.length === 2 && positional[1] === 'init';
+    if (
+      positional.length > 2 ||
+      (positional.length === 2 && !initializeProject) ||
+      requestedVersion ||
+      pushUpdate ||
+      agentsTargets.length
+    ) {
       throw new CliError('agents does not accept skill or update options');
     }
-    installAgents(process.cwd(), globalInstall);
+    if (globalInstall) {
+      if (initializeProject || selectedProject || checkProject) {
+        throw new CliError('--global cannot be combined with project agents options');
+      }
+      installAgents(process.cwd(), true);
+      return;
+    }
+    if (initializeProject && checkProject) throw new CliError('agents init does not accept --check');
+    if (initializeProject || checkProject || projectAgentsConfigured(process.cwd(), selectedProject)) {
+      renderProjectAgents(process.cwd(), selectedProject, {
+        initialize: initializeProject,
+        check: checkProject
+      });
+    } else {
+      installAgents(process.cwd(), false, selectedProject);
+    }
     return;
   }
 
@@ -1214,13 +1769,46 @@ async function main(argv) {
   else installLocal(name, version, process.cwd());
 }
 
-export async function runLegacyCli(argv) {
+function isIsolatedAgentsInvocation(argv) {
+  // Preserve the top-level help/version routing before looking for a command.
+  // main() handles help anywhere and the standalone version form without parsing.
+  if (argv[0] === '--help' || argv[0] === '-h') return false;
+  if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) return false;
+
+  // parseArgs accepts project options on either side of the command. Ignore help
+  // flags here because main() handles them before parsing, then classify using
+  // the same positional-command rules as execution.
   try {
-    reconcileCurrentRepository();
+    const args = argv.filter((argument) => argument !== '--help' && argument !== '-h');
+    return parseArgs(args).positional[0] === 'agents';
+  } catch {
+    return false;
+  }
+}
+
+function isUpgradeFlowInvocation(argv) {
+  if (argv.includes('--help') || argv.includes('-h')) return false;
+  if (
+    argv[0] === internalUpgradeRefreshCommand &&
+    process.env.SKILLSHOP_INTERNAL_UPGRADE_TOKEN === internalUpgradeRefreshToken
+  ) return true;
+  try {
+    return parseArgs(argv).positional[0] === 'upgrade';
+  } catch {
+    return false;
+  }
+}
+
+export async function runLegacyCli(argv) {
+  const isolatedAgentsCommand = isIsolatedAgentsInvocation(argv);
+  const upgradeFlow = isUpgradeFlowInvocation(argv);
+  const skipLegacyReconciliation = isolatedAgentsCommand || upgradeFlow;
+  try {
+    if (!skipLegacyReconciliation) reconcileCurrentRepository();
     try {
       await main(argv);
     } finally {
-      reconcileCurrentRepository();
+      if (!skipLegacyReconciliation) reconcileCurrentRepository();
     }
   } catch (error) {
     if (!(error instanceof CliError) && !(error instanceof AgentsInstructionsError)) throw error;
