@@ -1,6 +1,6 @@
 {
   "name": "skillshop",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "description": "Install and sync agent skills from personal folder libraries",
   "type": "module",
   "bin": {
