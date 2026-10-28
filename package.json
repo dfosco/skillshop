@@ -1,6 +1,6 @@
 {
   "name": "skillshop",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Install and sync agent skills from personal folder libraries",
   "type": "module",
   "bin": {
@@ -13,7 +13,9 @@
     "./export": "./src/export.js",
     "./import": "./src/import.js",
     "./user-install": "./src/user-install.js",
-    "./specifier": "./src/specifier.js"
+    "./specifier": "./src/specifier.js",
+    "./dependencies": "./src/dependencies.js",
+    "./installation-state": "./src/installation-state.js"
   },
   "files": [
     "agents-content/",

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { normalizeSkillSpecifier, parseSkillSpecifier, parseLibrarySkillReference } from './specifier.js';
 import { SKILLSHOP_MANIFEST_FILE, SKILLSHOP_SCHEMA_VERSION } from './library.js';
+import { assertInstallationOwner, writeInstallationManifest } from './installation-state.js';
 
 async function importManifestFile(file) {
   // Content-based cache keys also invalidate in long-lived consumers when two
@@ -95,11 +96,23 @@ export async function importSkill({
   cwd = process.cwd(),
   overwrite = false,
   merge = false,
+  ownerKind = 'package-import',
 }) {
   if (targetDir !== undefined && (typeof targetDir !== 'string' || !targetDir.trim())) throw new Error('targetDir must be a nonempty path');
   if (merge && overwrite) throw new Error('merge and overwrite cannot both be enabled');
   const skill = await resolveSkill({ reference, library, specifier, cwd });
   const target = path.resolve(cwd, targetDir ?? path.join('.agents', 'skills', skill.name));
+  const source = path.resolve(skill.sourceDir);
+  if ([path.relative(source, target), path.relative(target, source)].some((relative) => relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative)))) {
+    throw new Error('skill import destination overlaps its source directory');
+  }
+  listSkillFiles(skill.sourceDir);
+  const owner = { kind: ownerKind, id: skill.packageName || skill.sourceDir };
+  const installation = assertInstallationOwner(path.dirname(target), path.basename(target), owner);
+  const saveOwnership = () => {
+    installation.skills[path.basename(target)] = { owner, source: { kind: 'package', package: skill.packageName, specifier: skill.specifier } };
+    writeInstallationManifest(path.dirname(target), installation);
+  };
   const exists = fs.existsSync(target);
 
   if (exists && merge) {
@@ -121,6 +134,7 @@ export async function importSkill({
         addedFiles += 1;
       }
     }
+    saveOwnership();
     return { ...skill, targetDir: target, installed: addedFiles > 0, updated: updatedFiles > 0, addedFiles, updatedFiles };
   }
 
@@ -132,6 +146,7 @@ export async function importSkill({
     fs.cpSync(skill.sourceDir, temporary, { recursive: true, force: true });
     if (overwrite) fs.rmSync(target, { recursive: true, force: true });
     fs.renameSync(temporary, target);
+    saveOwnership();
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }

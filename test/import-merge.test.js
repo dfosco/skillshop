@@ -22,7 +22,9 @@ test('merge import updates source-owned files while retaining local extras', asy
   try {
     exportSkill({ root, specifier: 'skill:demo', source: './.agents/skills/demo' });
     const target = path.join(consumer, '.agents', 'skills', 'demo');
-    fs.mkdirSync(target, { recursive: true });
+    await importSkill({ library: root, specifier: 'skill:demo', cwd: consumer, targetDir: '.agents/skills/demo' });
+    fs.rmSync(path.join(target, 'SKILL.md'));
+    fs.rmSync(path.join(target, 'agents'), { recursive: true });
     fs.writeFileSync(path.join(target, 'my-notes.md'), 'keep my local notes\n');
 
     const first = await importSkill({ library: root, specifier: 'skill:demo', cwd: consumer, targetDir: '.agents/skills/demo', merge: true });
@@ -61,7 +63,8 @@ test('merge refuses symlink destinations rather than writing outside target', as
   try {
     exportSkill({ root, specifier: 'skill:demo', source: './.agents/skills/demo' });
     const target = path.join(consumer, 'skills', 'demo');
-    fs.mkdirSync(target, { recursive: true });
+    await importSkill({ library: root, specifier: 'skill:demo', cwd: consumer, targetDir: 'skills/demo' });
+    fs.rmSync(path.join(target, 'SKILL.md'));
     const external = path.join(consumer, 'external.md');
     fs.writeFileSync(external, 'unchanged\n');
     try { fs.symlinkSync(external, path.join(target, 'SKILL.md')); }

@@ -40,7 +40,7 @@ function pack(packageRoot, destination) {
 test('declared user installation replaces an existing skill, including local edits and extra files', async () => {
   const { root, packageRoot, userSkillsDir, skillDir, target } = fixture();
   try {
-    fs.mkdirSync(target, { recursive: true });
+    await installDeclaredUserSkills({ library: packageRoot, userSkillsDir });
     fs.writeFileSync(path.join(target, 'SKILL.md'), '# Locally edited\n');
     fs.writeFileSync(path.join(target, 'notes.md'), 'local addition\n');
 

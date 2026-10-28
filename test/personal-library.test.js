@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { projectManifest, globalManifest, readProjectState, readGlobalState, seedLegacyProject } from './helpers/installation-state.js';
 import { commitDownloadedPersonalSkill } from '../src/personal-library.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -190,7 +191,7 @@ test('personal installs preserve complete hidden trees and stay isolated from bu
     assert.equal(fs.readFileSync(path.join(installed, '.hidden-reference'), 'utf8'), 'Hidden asset\n');
     assert.equal(fs.readFileSync(path.join(installed, 'references', 'guide.md'), 'utf8'), 'Nested asset\n');
     assert.equal(fs.statSync(path.join(installed, 'scripts', 'run.sh')).mode & 0o111, 0o111);
-    const lockPath = path.join(cwd, '.skillshop-lock');
+    const lockPath = projectManifest(cwd);
     let lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
     assert.deepEqual(lock.skills['one-shot'].source, {
       kind: 'personal-library', root: library, skill: 'one-shot', skillDirectory: 'skills/one-shot'
@@ -221,7 +222,7 @@ test('invalid saved library selection keeps named install and list isolated from
   try {
     runOk(cwd, ['install', 'changelog'], f.env);
     const target = path.join(cwd, '.agents', 'skills', 'changelog', 'SKILL.md');
-    const lockPath = path.join(cwd, '.skillshop-lock');
+    const lockPath = projectManifest(cwd);
     fs.appendFileSync(target, '\nUser edit that legacy reconciliation would replace.\n');
     const selectionPath = path.join(f.state, 'library-selection.json');
     const malformedLibrary = path.join(f.root, 'malformed-selected-library');
@@ -284,11 +285,11 @@ test('global personal install records source, preflights every target and reject
 
     runOk(cwd, ['install', 'one-shot', '--global'], f.env);
     runOk(cwd, ['install', 'changelog', '--global'], f.env);
-    const globalManifestPath = path.join(f.state, 'global-skills.json');
-    const globalManifest = JSON.parse(fs.readFileSync(globalManifestPath, 'utf8'));
-    assert.equal(globalManifest.skills['one-shot'].copies[managedTarget].source.root, firstLibrary);
+    const globalManifestPath = globalManifest(f.home);
+    const globalState = readGlobalState(f.home);
+    assert.equal(globalState.skills['one-shot'].copies[managedTarget].source.root, firstLibrary);
     const changelogTarget = path.join(f.home, '.agents', 'skills', 'changelog');
-    assert.equal(globalManifest.skills.changelog.copies[changelogTarget].source.root, firstLibrary);
+    assert.equal(globalState.skills.changelog.copies[changelogTarget].source.root, firstLibrary);
     const managedBefore = digest(path.join(managedTarget, 'SKILL.md'));
     runOk(cwd, ['list'], f.env);
     assert.deepEqual(digest(path.join(managedTarget, 'SKILL.md')), managedBefore);

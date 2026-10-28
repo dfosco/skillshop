@@ -158,20 +158,28 @@ function stageSkill(repositoryDir, commit, skillPath, name, stagingRoot) {
   return skillDirectory;
 }
 
-function fetchSkill(reference, temporaryRoot) {
+function fetchSkill(reference, temporaryRoot, { ref = null, commit: expectedCommit = null } = {}) {
   const bareRepository = path.join(temporaryRoot, 'repository.git');
   fs.mkdirSync(bareRepository, { recursive: true });
   git(['init', '--bare', '--quiet', bareRepository]);
-  const symbolicRefs = git(['ls-remote', '--symref', reference.repository, 'HEAD']);
-  const headReference = symbolicRefs.split(/\r?\n/).find((line) => line.startsWith('ref: ') && line.endsWith('\tHEAD'));
-  const headObject = symbolicRefs.split(/\r?\n/).find((line) => /^[a-f0-9]{40,64}\tHEAD$/.test(line));
-  if (!headReference || !headObject) throw fail(`could not discover the default branch for ${reference.repository}`);
-  const branchRef = headReference.slice('ref: '.length, -'\tHEAD'.length);
-  if (!branchRef.startsWith('refs/heads/')) throw fail('GitHub repository default is not a branch');
-  git(['-C', bareRepository, 'check-ref-format', branchRef]);
-  git(['-C', bareRepository, 'fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', reference.repository, branchRef]);
+  let fetchRef = expectedCommit ?? ref;
+  if (expectedCommit && !/^[a-f0-9]{40,64}$/.test(expectedCommit)) throw fail('invalid locked commit identifier');
+  if (fetchRef) {
+    if (typeof fetchRef !== 'string' || fetchRef.startsWith('-')) throw fail('invalid Git skill ref');
+    if (!/^[a-f0-9]{40,64}$/.test(fetchRef)) git(['check-ref-format', '--allow-onelevel', fetchRef]);
+  } else {
+    const symbolicRefs = git(['ls-remote', '--symref', reference.repository, 'HEAD']);
+    const headReference = symbolicRefs.split(/\r?\n/).find((line) => line.startsWith('ref: ') && line.endsWith('\tHEAD'));
+    const headObject = symbolicRefs.split(/\r?\n/).find((line) => /^[a-f0-9]{40,64}\tHEAD$/.test(line));
+    if (!headReference || !headObject) throw fail(`could not discover the default branch for ${reference.repository}`);
+    fetchRef = headReference.slice('ref: '.length, -'\tHEAD'.length);
+    if (!fetchRef.startsWith('refs/heads/')) throw fail('GitHub repository default is not a branch');
+    git(['-C', bareRepository, 'check-ref-format', fetchRef]);
+  }
+  git(['-C', bareRepository, 'fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', reference.repository, fetchRef]);
   const commit = git(['-C', bareRepository, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}']).trim();
   if (!/^[a-f0-9]{40,64}$/.test(commit)) throw fail('Git returned an invalid commit identifier');
+  if (expectedCommit && commit !== expectedCommit) throw fail(`fetched commit does not match locked commit ${expectedCommit}`);
   const config = readRemoteConfig(bareRepository, commit);
   const skillPath = config.skillsDirectory === '.' ? reference.name : `${config.skillsDirectory}/${reference.name}`;
   if (config.skillsDirectory === '.' && reservedRootNames.has(reference.name)) {
@@ -179,6 +187,10 @@ function fetchSkill(reference, temporaryRoot) {
   }
   const skillDirectory = stageSkill(bareRepository, commit, skillPath, reference.name, temporaryRoot);
   return { skillDirectory, origin: { repository: reference.repository, commit } };
+}
+
+export function fetchGitHubSkill(reference, temporaryRoot, options = {}) {
+  return fetchSkill(parseGitHubSkillReference(reference), temporaryRoot, options);
 }
 
 function snapshotFile(filePath) {

@@ -206,3 +206,40 @@ test('packed local dev dependency manages a plain personal folder across project
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('packed CLI restores immutable project dependencies and exports the dependency API', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillshop-packed-dependencies-'));
+  const consumer = path.join(root, 'consumer');
+  const home = path.join(root, 'home');
+  const project = path.join(root, 'project');
+  const fixture = writeSkillRepository(root);
+  const shim = installGitShim(root, fixture.bare);
+  for (const directory of [consumer, home, project]) fs.mkdirSync(directory);
+  execFileSync('git', ['init', '-q'], { cwd: project });
+  const env = { ...process.env, HOME: home, SKILLSHOP_HOME: path.join(home, '.skillshop'),
+    npm_config_cache: path.join(root, 'npm-cache'), npm_config_offline: 'true', FIXTURE_GIT_REMOTE: fixture.bare,
+    PATH: `${shim}:${process.env.PATH}` };
+  try {
+    const packed = JSON.parse(execFileSync('npm', ['pack', '--pack-destination', root, '--json', '--ignore-scripts'], { cwd: repositoryRoot, env, encoding: 'utf8' }))[0];
+    const tarball = path.join(root, packed.filename);
+    fs.writeFileSync(path.join(consumer, 'package.json'), '{"name":"packed-dependencies-consumer","private":true}');
+    execFileSync('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', tarball], { cwd: consumer, env, stdio: 'pipe' });
+    const binary = path.join(consumer, 'node_modules', '.bin', 'skillshop');
+    const commit = execFileSync('git', ['--git-dir', fixture.bare, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    runCli(binary, project, ['dependency', 'add', `@alice/sample@${commit}`], env);
+    const lockFile = path.join(project, 'skillshop-lock.json');
+    const lockBytes = fs.readFileSync(lockFile);
+    const target = path.join(project, '.agents', 'skills', 'sample');
+    assert.deepEqual(tree(target), tree(fixture.sourceSkill));
+    assert.equal(JSON.parse(lockBytes).dependencies.sample.commit, commit);
+    fs.rmSync(target, { recursive: true });
+    runCli(binary, project, ['ci'], env);
+    assert.deepEqual(tree(target), tree(fixture.sourceSkill));
+    assert.deepEqual(fs.readFileSync(lockFile), lockBytes);
+    const api = execFileSync(process.execPath, ['--input-type=module', '-e', 'import { installDependencies, updateDependencies } from "skillshop/dependencies"; console.log(typeof installDependencies, typeof updateDependencies);'], { cwd: consumer, env, encoding: 'utf8' });
+    assert.match(api, /function function/);
+    runCli(binary, project, ['dependency', 'remove', 'sample'], env);
+    assert.equal(fs.existsSync(target), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(lockFile)).dependencies, {});
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

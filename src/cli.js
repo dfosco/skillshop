@@ -8,6 +8,7 @@ import { importSkill, resolveSkill } from './import.js';
 import { installDeclaredUserSkills } from './user-install.js';
 import { reconcileLegacyState, runLegacyCli } from './legacy-cli.js';
 import { parseLibrarySkillReference, skillName } from './specifier.js';
+import { addDependency, installDependencies, removeDependency, updateDependencies } from './dependencies.js';
 
 function help() {
   console.log(`
@@ -23,6 +24,18 @@ Personal folder library commands:
 Create or select a source folder with skillshop library init. Download @owner/skill adds a GitHub skill to that folder without installing it.
 Install @owner/skill downloads when needed, then installs the complete source tree. Bare install names use the selected personal library. Sync updates recorded project and global copies from their saved source roots.
 No npm package manifest or author metadata is required. Existing npm package export/import APIs remain available for compatibility.`);
+  console.log(`
+Project skill dependencies (separate from personal-library installs):
+
+  skillshop dependency add @<owner>/<skill>[@<tag-or-commit>]
+  skillshop dependency install [--frozen-lockfile]
+  skillshop dependency update [name]
+  skillshop dependency remove <name>
+  skillshop install                  Restore declared project dependencies
+  skillshop ci                       Restore with a frozen dependency lock
+
+Commit skillshop.json and skillshop-lock.json. Installed ownership lives in each skills directory's .skillshop-lock.
+Dependency restores use exact locked Git commits and content integrity; personal sync does not update them.`);
 }
 
 function flag(args, name) {
@@ -42,6 +55,20 @@ const libraryCommands = new Set(['export', 'unexport', 'validate', 'build', 'res
 
 async function main(argv, { libraryNamespace = false } = {}) {
   const [command, ...args] = argv;
+  if (command === 'dependency' || command === 'ci' || (command === 'install' && (args.length === 0 || (args.length === 1 && args[0] === '--frozen-lockfile')))) {
+    if (args.includes('--help') || args.includes('-h')) return help();
+    let result;
+    if (command === 'dependency' && args[0] === 'add' && args.length === 2) result = addDependency(args[1]);
+    else if (command === 'dependency' && args[0] === 'remove' && args.length === 2) result = removeDependency(args[1]);
+    else if (command === 'dependency' && args[0] === 'update' && (args.length === 1 || args.length === 2)) result = updateDependencies(args[1] ?? null);
+    else if (command === 'ci' && args.length === 0) result = installDependencies({ frozen: true });
+    else if (command === 'install') result = installDependencies({ frozen: args.includes('--frozen-lockfile') });
+    else if (command === 'dependency' && args[0] === 'install' && (args.length === 1 || (args.length === 2 && args[1] === '--frozen-lockfile'))) {
+      result = installDependencies({ frozen: args.includes('--frozen-lockfile') });
+    } else throw new Error('Usage: skillshop dependency add @owner/skill[@ref] | install [--frozen-lockfile] | update [name] | remove <name>');
+    console.log(`Project skill dependencies: ${Object.keys(result.lock.dependencies).length} locked, ${result.changed} installation change(s) at ${result.root}`);
+    return;
+  }
   if (!libraryNamespace && command === 'library') {
     if (args[0] === 'init' || args[0] === 'list') return runLegacyCli(argv);
     if (!args.length || args[0] === '--help' || args[0] === '-h') return help();

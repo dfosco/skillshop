@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { projectManifest, globalManifest, readProjectState, readGlobalState, seedLegacyProject } from './helpers/installation-state.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -182,10 +183,14 @@ test('project-local upgrade updates its owning npm dependency and only its chang
     invokeOk(oldInstalled, otherProject, ['changelog'], env);
     invokeOk(oldInstalled, project, ['changelog', '--global'], env);
 
-    const lockPath = path.join(project, '.skillshop-lock');
-    const otherLockPath = path.join(otherProject, '.skillshop-lock');
+    seedLegacyProject(project, readProjectState(project));
+    const legacyLockPath = path.join(project, '.skillshop-lock');
+    assert.ok(fs.existsSync(legacyLockPath));
+    fs.writeFileSync(path.join(project, '.git', 'info', 'exclude'), '# personal rules\n/personal\n# >>> skillshop managed dependencies >>>\n/.skillshop-lock\n/.agents/skills/changelog/\n# <<< skillshop managed dependencies <<<\n');
+    const lockPath = projectManifest(project);
+    const otherLockPath = projectManifest(otherProject);
     const otherLockBefore = fs.readFileSync(otherLockPath);
-    const globalManifestPath = path.join(setup.skillshopHome, 'global-skills.json');
+    const globalManifestPath = globalManifest(setup.home);
     const globalManifestBefore = fs.readFileSync(globalManifestPath);
     const deletedPath = path.join(project, '.agents', 'skills', 'grilling');
     fs.rmSync(deletedPath, { recursive: true, force: true });
@@ -206,6 +211,9 @@ test('project-local upgrade updates its owning npm dependency and only its chang
     const result = invoke(oldInstalled, project, ['upgrade'], env);
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /fresh-runtime-only-marker/);
+    assert.equal(fs.existsSync(legacyLockPath), false);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/.skillshop-lock'], { cwd: project }).status, 0);
+    assert.match(fs.readFileSync(path.join(project, '.git', 'info', 'exclude'), 'utf8'), /# personal rules\n\/personal/);
     assert.match(result.stdout, /Refreshed Skillshop-managed copies for local scope/);
     assert.equal(fs.readFileSync(path.join(project, 'package.json'), 'utf8').includes('"dependencies": {\n    "other-tool": "^4.0.0"'), true);
     const updatedManifest = readJson(path.join(project, 'package.json'));
@@ -216,7 +224,7 @@ test('project-local upgrade updates its owning npm dependency and only its chang
     const changelogPath = path.join(project, '.agents', 'skills', 'changelog');
     const skillshopPath = path.join(project, '.agents', 'skills', 'skillshop');
     assert.equal(versionOf(changelogPath), '2026.8.30');
-    assert.equal(versionOf(skillshopPath), '2026.10.23.1');
+    assert.equal(versionOf(skillshopPath), '2026.10.28.1');
     assert.match(fs.readFileSync(path.join(skillshopPath, 'SKILL.md'), 'utf8'), /## Upgrade Skillshop/);
     assert.match(fs.readFileSync(path.join(unchangedPath, 'SKILL.md'), 'utf8'), /Local one-shot body must survive/);
     assert.ok(!fs.existsSync(deletedPath));
@@ -284,24 +292,30 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     };
     fs.writeFileSync(path.join(unrelatedProject, 'package.json'), `${JSON.stringify(unrelatedManifest, null, 2)}\n`);
     const unrelatedBefore = fs.readFileSync(path.join(unrelatedProject, 'package.json'));
+    const globalLegacyPath = path.join(setup.skillshopHome, 'global-skills.json');
+    fs.writeFileSync(globalLegacyPath, JSON.stringify(readGlobalState(setup.home)));
+    fs.rmSync(globalManifest(setup.home));
+    seedLegacyProject(registeredProject, readProjectState(registeredProject));
     const result = invoke(globalPackage, unrelatedProject, ['upgrade'], env);
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(fs.existsSync(globalLegacyPath), false);
+    assert.equal(fs.existsSync(path.join(registeredProject, '.skillshop-lock')), false);
     assert.match(result.stdout, /fresh-runtime-only-marker/);
     assert.match(result.stdout, /Refreshed Skillshop-managed copies for global scope/);
     assert.deepEqual(fs.readFileSync(path.join(unrelatedProject, 'package.json')), unrelatedBefore);
 
     assert.equal(versionOf(path.join(globalSkills, 'changelog')), '2026.8.30');
-    assert.equal(versionOf(path.join(globalSkills, 'skillshop')), '2026.10.23.1');
+    assert.equal(versionOf(path.join(globalSkills, 'skillshop')), '2026.10.28.1');
     assert.match(fs.readFileSync(path.join(globalSkills, 'skillshop', 'SKILL.md'), 'utf8'), /## Upgrade Skillshop/);
     assert.match(fs.readFileSync(path.join(globalUnchanged, 'SKILL.md'), 'utf8'), /Global local body survives/);
     assert.ok(!fs.existsSync(globalDeleted));
-    assert.equal(readJson(path.join(setup.skillshopHome, 'global-skills.json')).skills.grilling, undefined);
+    assert.equal(readJson(globalManifest(setup.home)).skills.grilling, undefined);
     assert.equal(fs.readFileSync(path.join(unmanagedGlobal, 'SKILL.md'), 'utf8'), 'Unmanaged global snapshot.\n');
 
-    const projectLock = readJson(path.join(registeredProject, '.skillshop-lock'));
+    const projectLock = readJson(projectManifest(registeredProject));
     assert.equal(projectLock.skills.grilling, undefined);
     assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'changelog')), '2026.8.30');
-    assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'skillshop')), '2026.10.23.1');
+    assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'skillshop')), '2026.10.28.1');
     assert.equal(fs.readFileSync(path.join(unmanagedLocal, 'SKILL.md'), 'utf8'), 'Unmanaged project snapshot.\n');
     assert.deepEqual(fs.readFileSync(projectInstructions), instructionsBefore);
     assert.deepEqual(fs.readFileSync(sourceTemplate), templateBefore);
@@ -407,13 +421,13 @@ test('npm install failure leaves stale managed copies untouched and skips fresh 
     const manifestPath = path.join(skillPath, 'SKILL.md');
     fs.writeFileSync(manifestPath, 'stale and locally customized; npm failure must not reconcile this\n');
     const contentsBefore = fs.readFileSync(manifestPath);
-    const lockBefore = fs.readFileSync(path.join(project, '.skillshop-lock'));
+    const lockBefore = fs.readFileSync(projectManifest(project));
     const result = invoke(oldPackage, project, ['upgrade'], env);
 
     assert.equal(result.status, 1);
     assert.match(result.stderr, /npm upgrade failed .*managed copies were not refreshed/);
     assert.deepEqual(fs.readFileSync(manifestPath), contentsBefore);
-    assert.deepEqual(fs.readFileSync(path.join(project, '.skillshop-lock')), lockBefore);
+    assert.deepEqual(fs.readFileSync(projectManifest(project)), lockBefore);
     assert.equal(JSON.parse(fs.readFileSync(setup.npmLog, 'utf8').trim()).args[0], 'install');
     assert.equal(readJson(path.join(project, 'package.json')).devDependencies.skillshop, '^2.1.0');
   } finally {
@@ -509,7 +523,7 @@ test('fresh-runtime partial-copy failure reports completed work and leaves unsaf
     const oldPackage = path.join(project, 'node_modules', 'skillshop');
     copyPackage(oldPackage, { packageVersion: '2.1.0', skillVersions: { skillshop: '2026.10.2', changelog: '2026.8.29' } });
     invokeOk(oldPackage, project, ['changelog'], env);
-    const lockPath = path.join(project, '.skillshop-lock');
+    const lockPath = projectManifest(project);
     const lock = readJson(lockPath);
     const skillshopTarget = path.join(project, '.agents', 'skills', 'skillshop');
     const external = path.join(fixtureRoot, 'external-skillshop');

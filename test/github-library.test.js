@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { projectManifest, globalManifest, readProjectState, readGlobalState, seedLegacyProject } from './helpers/installation-state.js';
 import { parseGitHubSkillReference } from '../src/github-library.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -160,7 +161,7 @@ test('qualified install downloads once, installs from the library and reuses sam
     const installedTree = path.dirname(installedManifest);
     assert.deepEqual(treeSnapshot(sourceTree), treeSnapshot(remote.skillPath));
     assert.deepEqual(treeSnapshot(installedTree), treeSnapshot(remote.skillPath));
-    assert.equal(JSON.parse(digest(path.join(f.project, '.skillshop-lock'))).skills.example.source.kind, 'personal-library');
+    assert.equal(JSON.parse(digest(projectManifest(f.project))).skills.example.source.kind, 'personal-library');
     const lsRemoteBefore = fs.readFileSync(f.gitLog, 'utf8').split('\n').filter((line) => line.includes('ls-remote')).length;
     fs.appendFileSync(sourceManifest, '\nEdited in the personal library.\n');
     runOk(f, ['i', '@alice/example'], remote.bare);
@@ -184,7 +185,7 @@ test('qualified global install targets the configured user skills path', () => {
     const source = path.join(f.home, 'skillshop-library', 'skills', 'example', 'SKILL.md');
     assert.deepEqual(treeSnapshot(path.dirname(source)), treeSnapshot(remote.skillPath));
     assert.deepEqual(treeSnapshot(path.dirname(installed)), treeSnapshot(remote.skillPath));
-    assert.equal(JSON.parse(digest(path.join(f.stateHome, 'global-skills.json'))).skills.example.copies[ path.dirname(installed) ].source.kind, 'personal-library');
+    assert.equal(readGlobalState(f.home).skills.example.copies[path.dirname(installed)].source.kind, 'personal-library');
     assert.ok(!fs.existsSync(path.join(f.project, '.skillshop-lock')));
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
