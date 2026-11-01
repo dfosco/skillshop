@@ -46,6 +46,204 @@ function digest(filePath) {
   return fs.readFileSync(filePath);
 }
 
+test('help lists the selected library and reflects additions and removals without bundled fallback', () => {
+  const f = fixture();
+  const cwd = repository(f.root);
+  const library = path.join(f.root, 'personal-source');
+  const first = skill(library, 'my-review');
+  try {
+    runOk(cwd, ['library', 'init', library], f.env);
+    for (const args of [[], ['--help'], ['-h'], ['help']]) {
+      const output = runOk(cwd, args, f.env);
+      assert.ok(output.includes(`Available skills (${library}):\n  my-review`));
+      assert.doesNotMatch(output, /\n  one-shot\n/);
+    }
+
+    const added = skill(library, 'new-notes');
+    let output = runOk(cwd, ['--help'], f.env);
+    assert.match(output, /\n  my-review\n  new-notes\n/);
+    assert.match(runOk(cwd, ['list'], f.env), /new-notes/);
+
+    fs.rmSync(first, { recursive: true, force: true });
+    fs.rmSync(added, { recursive: true, force: true });
+    output = runOk(cwd, ['--help'], f.env);
+    assert.ok(output.includes(`Available skills (${library}):\n  (none)`));
+    assert.doesNotMatch(output, /\n  my-review\n|\n  new-notes\n|\n  one-shot\n/);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('help for a selected library does not require the bundled skill registry', () => {
+  const f = fixture();
+  const cwd = repository(f.root);
+  const library = path.join(f.root, 'personal-source');
+  const runtime = path.join(f.root, 'runtime-without-bundled-skills');
+  try {
+    skill(library, 'my-review');
+    runOk(cwd, ['library', 'init', library], f.env);
+    fs.mkdirSync(runtime);
+    fs.cpSync(path.join(repositoryRoot, 'src'), path.join(runtime, 'src'), { recursive: true });
+    fs.copyFileSync(path.join(repositoryRoot, 'package.json'), path.join(runtime, 'package.json'));
+    const result = spawnSync(process.execPath, [path.join(runtime, 'src', 'cli.js'), '--help'], {
+      cwd,
+      encoding: 'utf8',
+      env: f.env
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.ok(result.stdout.includes(`Available skills (${library}):\n  my-review`));
+    assert.equal(fs.existsSync(path.join(runtime, 'skills-content')), false);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('agents renders either selected library instruction layout locally and globally', () => {
+  for (const directory of ['agents-content', 'agents']) {
+    const f = fixture();
+    const cwd = repository(f.root);
+    const library = path.join(f.home, 'skillshop-library');
+    const source = path.join(library, directory);
+    const globalTarget = path.join(f.home, '.agents', 'AGENTS.md');
+    const localTarget = path.join(cwd, 'AGENTS.md');
+    try {
+      runOk(cwd, ['library', 'init'], f.env);
+      fs.mkdirSync(source);
+      fs.writeFileSync(path.join(source, 'AGENTS.md'), '# Library instructions\n\n{{ blocks }}\n');
+      fs.writeFileSync(path.join(source, 'memory.block.md'), 'Remember the library policy.\n');
+      fs.mkdirSync(path.dirname(globalTarget), { recursive: true });
+      fs.writeFileSync(globalTarget, 'Personal preface\n\n<!-- skillshop agents: begin v0.0.1 -->\nOld bundled policy\n<!-- skillshop agents: end -->\n\nPersonal footer\n');
+      fs.writeFileSync(path.join(path.dirname(globalTarget), 'local.block.md'), 'Destination-only policy.\n');
+      fs.writeFileSync(localTarget, 'Project preface\n');
+
+      runOk(cwd, ['agents', '--global'], f.env);
+      runOk(cwd, ['agents'], f.env);
+      for (const target of [
+        globalTarget,
+        path.join(f.home, '.codex', 'AGENTS.md'),
+        path.join(f.home, '.copilot', 'copilot-instructions.md'),
+        localTarget
+      ]) {
+        const content = fs.readFileSync(target, 'utf8');
+        assert.match(content, /# Library instructions\n\nRemember the library policy\./);
+        assert.doesNotMatch(content, /Baseline tone|Old bundled policy/);
+      }
+      const installed = fs.readFileSync(globalTarget, 'utf8');
+      assert.ok(installed.startsWith('Personal preface\n'));
+      assert.match(installed, /Personal footer\n/);
+      assert.match(installed, /Destination-only policy\./);
+      assert.ok(fs.readFileSync(localTarget, 'utf8').startsWith('Project preface\n'));
+
+      fs.writeFileSync(path.join(source, 'memory.block.md'), 'Updated memory policy.\n');
+      runOk(cwd, ['agents', '--global'], f.env);
+      const updated = fs.readFileSync(globalTarget, 'utf8');
+      assert.match(updated, /Updated memory policy\./);
+      assert.doesNotMatch(updated, /Remember the library policy/);
+      assert.equal(runOk(cwd, ['agents', '--global'], f.env).match(/already installed/g).length, 3);
+    } finally {
+      fs.rmSync(f.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('agents prefers agents-content and retains bundled fallback without library instruction sources', () => {
+  const f = fixture();
+  const cwd = repository(f.root);
+  const library = path.join(f.home, 'skillshop-library');
+  const target = path.join(f.home, '.agents', 'AGENTS.md');
+  try {
+    runOk(cwd, ['library', 'init'], f.env);
+    runOk(cwd, ['agents', '--global'], f.env);
+    assert.match(fs.readFileSync(target, 'utf8'), /Baseline tone/);
+
+    for (const directory of ['agents-content', 'agents']) {
+      const source = path.join(library, directory);
+      fs.mkdirSync(source);
+      fs.writeFileSync(path.join(source, 'AGENTS.md'), `Policy from ${directory}.\n`);
+    }
+    runOk(cwd, ['agents', '--global'], f.env);
+    const content = fs.readFileSync(target, 'utf8');
+    assert.match(content, /Policy from agents-content\./);
+    assert.doesNotMatch(content, /Policy from agents\.|Baseline tone/);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('invalid library instruction sources leave destinations unchanged and do not affect project-owned templates', () => {
+  const f = fixture();
+  const cwd = repository(f.root);
+  const library = path.join(f.home, 'skillshop-library');
+  const source = path.join(library, 'agents-content');
+  const target = path.join(f.home, '.agents', 'AGENTS.md');
+  try {
+    runOk(cwd, ['library', 'init'], f.env);
+    fs.mkdirSync(source);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'Keep these instructions.\n');
+    let result = run(cwd, ['agents', '--global'], f.env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing agents base template/);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'Keep these instructions.\n');
+    assert.equal(fs.existsSync(path.join(f.home, '.codex', 'AGENTS.md')), false);
+
+    fs.writeFileSync(path.join(source, 'AGENTS.md'), '{{ include "missing.block.md" }}\n');
+    result = run(cwd, ['agents', '--global'], f.env);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /missing fragment/);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'Keep these instructions.\n');
+
+    runOk(cwd, ['agents', 'init'], f.env);
+    const projectBefore = digest(path.join(cwd, 'AGENTS.md'));
+    runOk(cwd, ['agents'], f.env);
+    runOk(cwd, ['agents', '--check'], f.env);
+    assert.deepEqual(digest(path.join(cwd, 'AGENTS.md')), projectBefore);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'Keep these instructions.\n');
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('library instruction discovery rejects live and dangling source symlinks before writing', () => {
+  for (const linked of ['agents-content', 'agents/AGENTS.md', 'agents/memory.block.md']) {
+    for (const dangling of [false, true]) {
+      const f = fixture();
+      const cwd = repository(f.root);
+      const library = path.join(f.home, 'skillshop-library');
+      const target = path.join(f.home, '.agents', 'AGENTS.md');
+      const outside = path.join(f.root, 'outside');
+      try {
+        runOk(cwd, ['library', 'init'], f.env);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, 'Keep destination.\n');
+        const linkPath = path.join(library, linked);
+        if (linked.includes('/')) {
+          fs.mkdirSync(path.dirname(linkPath));
+          if (linked.endsWith('memory.block.md')) {
+            fs.writeFileSync(path.join(path.dirname(linkPath), 'AGENTS.md'), '{{ blocks }}\n');
+          }
+        }
+        if (!dangling) {
+          if (linked === 'agents-content') {
+            fs.mkdirSync(outside);
+            fs.writeFileSync(path.join(outside, 'AGENTS.md'), 'Outside policy.\n');
+          } else {
+            fs.writeFileSync(outside, 'Outside policy.\n');
+          }
+        }
+        fs.symlinkSync(outside, linkPath);
+        const result = run(cwd, ['agents', '--global'], f.env);
+        assert.equal(result.status, 1, result.stdout);
+        assert.match(result.stderr, /contains a symlink path component|resolves outside the project/);
+        assert.equal(fs.readFileSync(target, 'utf8'), 'Keep destination.\n');
+        assert.equal(fs.existsSync(path.join(f.home, '.copilot', 'copilot-instructions.md')), false);
+      } finally {
+        fs.rmSync(f.root, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
 test('library init creates the forkable default tree, preserves agent config and is safe to repeat', () => {
   const f = fixture();
   const cwd = repository(f.root);

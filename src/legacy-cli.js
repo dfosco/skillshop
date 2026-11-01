@@ -130,6 +130,11 @@ function availableSkills() {
 }
 
 function printHelp() {
+  const personalRoot = selectedLibraryRoot(skillshopHome());
+  const skills = personalRoot
+    ? inspectPersonalLibrary(personalRoot).skills.map((skill) => skill.name)
+    : availableSkills();
+
   console.log(`Usage:
   skillshop init
   skillshop config agents
@@ -150,7 +155,7 @@ function printHelp() {
   skillshop sync
   skillshop list
 
-Install, uninstall, and update skills from the local registry.
+Install, uninstall, and update agent skills.
 Personal folder libraries are the source of truth for user-authored skills. Initialize or select one with skillshop library init [directory], list it with skillshop library list, download a source with skillshop download @owner/skill, and install it with skillshop install @owner/skill. Bare names install from the selected library.
 skillshop sync propagates personal source edits and removals without fetching upstream. It can also adopt tracked legacy bundled copies into the selected library when all surviving copies agree; init itself never migrates.
 
@@ -179,8 +184,8 @@ Conveniences:
   skillshop rm <name>         Alias for uninstall
   skillshop <name>@<version>  Install an exact version
 
-Available skills:
-  ${availableSkills().join('\n  ')}`);
+Available skills (${personalRoot ?? 'bundled registry'}):
+  ${skills.length ? skills.join('\n  ') : '(none)'}`);
 }
 
 function skillshopHome() {
@@ -1372,8 +1377,23 @@ function assertNoInstructionSymlink(root, target, label) {
   }
 }
 
+function selectedAgentsContentRoot() {
+  const libraryRoot = selectedLibraryRoot(skillshopHome());
+  if (!libraryRoot) return agentsContentRoot;
+
+  for (const name of ['agents-content', 'agents']) {
+    const directory = path.join(libraryRoot, name);
+    assertLocalInstructionSources(libraryRoot, directory);
+    if (!fs.existsSync(directory)) continue;
+    assertNoInstructionSymlink(libraryRoot, path.join(directory, 'AGENTS.md'), 'library agents template');
+    return directory;
+  }
+
+  return agentsContentRoot;
+}
+
 function installAgents(cwd, globalInstall, selectedProject) {
-  const composed = composeAgentsInstructions(agentsContentRoot);
+  const composed = composeAgentsInstructions(selectedAgentsContentRoot());
   const targetPaths = [];
   const root = globalInstall ? null : instructionProjectRoot(cwd, selectedProject);
   if (globalInstall) {
