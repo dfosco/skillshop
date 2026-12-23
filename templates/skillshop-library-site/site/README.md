@@ -21,7 +21,7 @@ Edit `gallery.config.json` to customize the title, description and optional GitH
 
 Commit this site, the library contents and `.github/workflows/skillshop-pages.yml` to your public GitHub repository.
 
-In the repository's **Settings → Pages**, choose **GitHub Actions** as the source if Pages is not already enabled. The workflow builds and deploys on default-branch pushes and via manual dispatch, only for public repositories. It uses GitHub's Pages origin/base path, including project sites and custom domains. No repository secrets are required. The initial workflow may need to be rerun after enabling Pages.
+In the repository's **Settings → Pages**, choose **GitHub Actions** as the source if Pages is not already enabled. The workflow builds and deploys on default-branch pushes and via manual dispatch, only for public repositories. It uses GitHub's Pages origin/base path, including project sites and custom domains. No repository secrets are required. When Pages is disabled or configured for branch deployment, the workflow still tests and builds the site but skips publishing. Rerun the workflow after enabling GitHub Actions as the Pages source.
 
 For another static host, run `npm run build` and publish `site/dist/`, setting `SITE_URL` (optional canonical origin) and `SITE_BASE` (optional deployment path; defaults to /) if needed.
 

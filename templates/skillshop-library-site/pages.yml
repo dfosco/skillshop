@@ -16,6 +16,8 @@ jobs:
   build:
     if: github.event.repository.private == false && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.enabled.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,24 +25,49 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: site/package-lock.json
+      - name: Check whether Pages is enabled for Actions
+        id: enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" > "$RUNNER_TEMP/skillshop-pages.json" 2> "$RUNNER_TEMP/skillshop-pages-error"; then
+            if jq -e '.build_type == "workflow"' "$RUNNER_TEMP/skillshop-pages.json" >/dev/null; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Set Settings → Pages → Source to GitHub Actions to publish the gallery."
+            fi
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/skillshop-pages-error"; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Enable GitHub Actions in Settings → Pages to publish the gallery."
+          else
+            cat "$RUNNER_TEMP/skillshop-pages-error" >&2
+            exit 1
+          fi
       - uses: actions/configure-pages@v5
+        if: steps.enabled.outputs.publish == 'true'
         id: pages
       - run: npm ci
         working-directory: site
       - run: npm test
         working-directory: site
       - run: npm run build
+        if: steps.enabled.outputs.publish != 'true'
+        working-directory: site
+      - run: npm run build
+        if: steps.enabled.outputs.publish == 'true'
         working-directory: site
         env:
           SITE_URL: ${{ steps.pages.outputs.origin }}
           SITE_BASE: ${{ steps.pages.outputs.base_path }}
       - uses: actions/upload-pages-artifact@v3
+        if: steps.enabled.outputs.publish == 'true'
         with:
           path: site/dist
 
   deploy:
     needs: build
-    if: github.event.repository.private == false && github.ref_name == github.event.repository.default_branch
+    if: needs.build.outputs.publish == 'true' && github.event.repository.private == false && github.ref_name == github.event.repository.default_branch
     permissions:
       pages: write
       id-token: write
