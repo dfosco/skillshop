@@ -1,0 +1,46 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Install from '../../components/Install.jsx';
+import { gallery, installCommand, sourceUrl } from '../../lib/library.mjs';
+import { renderSkill } from '../../lib/markdown.mjs';
+export function getStaticPaths() {
+  const library = gallery();
+  return library.skills.map(skill => ({ params: { name: skill.name }, props: { skill } }));
+}
+const library = gallery();
+const { skill } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '') + '/';
+const command = installCommand(library, skill.name);
+const source = sourceUrl(library, skill.relativePath);
+const body = renderSkill(skill, library);
+---
+<Layout title={skill.name} library={library} description={skill.description}>
+  <nav aria-label="Breadcrumb" class="pt-8 mb-8 flex text-sm gap-2 text-muted"><a href={base} class="hover:text-ink">All skills</a><span aria-hidden="true">/</span><span class="text-ink">{skill.name}</span></nav>
+  <header class="max-w-3xl mb-9">
+    <h1 class="text-4xl sm:text-5xl font-semibold tracking-[-0.04em] break-words">{skill.name}</h1>
+    <p class="text-lg text-muted mt-4 leading-relaxed">{skill.description}</p>
+    {!!skill.tags.length && <div class="mt-4 flex flex-wrap gap-2">{skill.tags.map(tag => <a class="rounded-md bg-tint text-accent px-3 py-1 text-sm" href={`${base}?tag=${encodeURIComponent(tag)}`}>{tag}</a>)}</div>}
+  </header>
+  <div class="grid lg:grid-cols-[minmax(0,1fr)_250px] gap-8">
+    <div class="min-w-0">
+      <Install client:load command={command} name={skill.name} />
+      {!library.url && <p class="text-muted text-sm mt-2">Select this library in Skillshop before installing.</p>}
+      <article class="rounded-xl border border-line bg-panel mt-8 overflow-hidden">
+        <header class="border-b border-line flex flex-wrap gap-2 justify-between px-5 sm:px-7 py-4 text-sm"><span class="font-mono font-semibold">SKILL.md</span>{source && <a href={source} class="text-accent">View on GitHub ↗</a>}</header>
+        <div class="skill-prose px-5 sm:px-7 pb-7" set:html={body} />
+      </article>
+    </div>
+    <aside class="flex flex-col gap-6 self-start">
+      <div class="rounded-xl bg-panel border border-line p-5">
+        <h2 class="font-semibold">About this skill</h2>
+        <dl class="text-sm mt-4 space-y-4">
+          {library.url && <div><dt class="text-muted">Repository</dt><dd class="mt-1 break-words"><a href={library.url} class="text-accent">{library.repository} ↗</a></dd></div>}
+          {skill.author && <div><dt class="text-muted">Author</dt><dd class="mt-1">{skill.author}</dd></div>}
+          {skill.version && <div><dt class="text-muted">Version</dt><dd class="mt-1 font-mono">{skill.version}</dd></div>}
+          <div><dt class="text-muted">Source file</dt><dd class="mt-1 font-mono break-words">{skill.relativePath}</dd></div>
+        </dl>
+      </div>
+      <a href={base} class="text-sm text-accent hover:underline">← Browse all skills</a>
+    </aside>
+  </div>
+</Layout>

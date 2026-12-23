@@ -1,0 +1,37 @@
+---
+import '../styles/global.css';
+const { title, library, description = library.description } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/$/, '') + '/';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title === library.title ? title : `${title} · ${library.title}`}</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="border-b border-line">
+      <nav class="shell flex min-h-16 items-center justify-between gap-5">
+        <a href={base} class="flex items-center gap-3 font-semibold tracking-tight no-underline">
+          <span class="brand-mark" aria-hidden="true">s<span>.</span></span>
+          <span>{library.title}</span>
+        </a>
+        <div class="flex items-center gap-5 text-sm text-muted">
+          <a class="hover:text-ink" href={base}>Skills</a>
+          {library.url && <a class="hover:text-ink whitespace-nowrap" href={library.url}>GitHub <span aria-hidden="true">↗</span></a>}
+        </div>
+      </nav>
+    </header>
+    <main id="main" class="shell grow"><slot /></main>
+    <footer class="border-t border-line mt-20">
+      <div class="shell flex flex-wrap items-center justify-between gap-3 py-6 text-sm text-muted">
+        <span>Powered by <a class="underline underline-offset-4" href="https://github.com/dfosco/skillshop">Skillshop</a></span>
+        {library.url && <a href={library.url}>View source ↗</a>}
+      </div>
+    </footer>
+  </body>
+</html>

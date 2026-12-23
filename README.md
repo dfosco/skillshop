@@ -198,3 +198,10 @@ skillshop sync
 ### Existing package API compatibility
 
 The published npm export/import APIs remain supported for existing consumers. Their authoring, lifecycle, and JavaScript API guide is in [Package library compatibility](docs/package-library-compatibility.md). New user-authored libraries can use the folder and GitHub workflow above without npm packaging.
+
+
+## Optional skills gallery
+
+Use `skillshop library init [directory] --site` to include an Astro, Base UI and Tailwind gallery in `site/` with client-side full-text search, skill detail pages and copyable install commands. Interactive initialization offers the same choice; use `--no-site` to skip it. Noninteractive initialization stays plain by default. You can add the gallery to an existing library without changing its skills or config.
+
+In `site/`, run `npm ci` and `npm run dev` (Node.js 22.12+). See `site/README.md` for customizing the gallery and deploying it. For public GitHub repositories, select **GitHub Actions** in Settings → Pages once, then the included workflow automatically builds and publishes the gallery on default-branch pushes. Private repositories are excluded from deployment.

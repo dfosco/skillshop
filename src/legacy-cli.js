@@ -148,7 +148,7 @@ function printHelp() {
   skillshop update [name]
   skillshop update --push
   skillshop migrate [root ...]
-  skillshop library init [directory]
+  skillshop library init [directory] [--site | --no-site]
   skillshop library list
   skillshop download @<owner>/<skill> [--force]
   skillshop install @<owner>/<skill> [--global]
@@ -156,7 +156,7 @@ function printHelp() {
   skillshop list
 
 Install, uninstall, and update agent skills.
-Personal folder libraries are the source of truth for user-authored skills. Initialize or select one with skillshop library init [directory], list it with skillshop library list, download a source with skillshop download @owner/skill, and install it with skillshop install @owner/skill. Bare names install from the selected library.
+Personal folder libraries are the source of truth for user-authored skills. Initialize or select one with skillshop library init [directory] [--site | --no-site], list it with skillshop library list, download a source with skillshop download @owner/skill, and install it with skillshop install @owner/skill. Bare names install from the selected library.
 skillshop sync propagates personal source edits and removals without fetching upstream. It can also adopt tracked legacy bundled copies into the selected library when all surviving copies agree; init itself never migrates.
 
 Agent instructions:
@@ -2207,6 +2207,11 @@ async function main(argv) {
     return;
   }
 
+  const siteFlags = argv.filter(argument => argument === '--site' || argument === '--no-site');
+  if (siteFlags.length > 1 || (siteFlags.length && (argv[0] !== 'library' || argv[1] !== 'init'))) {
+    throw new CliError('--site and --no-site are mutually exclusive and only valid with library init');
+  }
+  argv = argv.filter(argument => argument !== '--site' && argument !== '--no-site');
   const forceCount = argv.filter((argument) => argument === '--force').length;
   if (forceCount > 1) throw new CliError('--force may only be specified once');
   const parsedArgv = forceCount ? argv.filter((argument) => argument !== '--force') : argv;
@@ -2261,9 +2266,27 @@ async function main(argv) {
     }
     if (positional[1] === 'init' && positional.length <= 3) {
       const directory = positional[2] ? path.resolve(process.cwd(), positional[2]) : undefined;
-      const result = initPersonalLibrary(directory, skillshopHome(), personalLibraryTemplateRoot);
+      let includeSite = siteFlags[0] === '--site';
+      if (!siteFlags.length && process.stdin.isTTY && process.stdout.isTTY) {
+        const root = directory ?? path.join(os.homedir(), 'skillshop-library');
+        if (!fs.existsSync(path.join(root, 'site', 'gallery.config.json'))) {
+          const terminal = createInterface({ input: process.stdin, output: process.stdout });
+          try {
+            const answer = await terminal.question('Include an optional public-facing skills gallery (Astro + GitHub Pages)? [y/N] ');
+            includeSite = /^(y|yes)$/i.test(answer.trim());
+          } finally {
+            terminal.close();
+          }
+        }
+      }
+      const result = initPersonalLibrary(directory, skillshopHome(), personalLibraryTemplateRoot, { includeSite });
       console.log(`Initialized personal skill library at ${result.root}`);
       console.log(`Skills directory: ${result.skillsDirectory}`);
+      if (result.siteDirectory) {
+        console.log(`Gallery: ${result.siteDirectory}`);
+        console.log('Run npm ci and npm run dev in the site directory to preview.');
+        console.log('For public GitHub repositories, choose GitHub Actions under Settings → Pages, then push to the default branch.');
+      }
       return;
     }
     if (positional[1] === 'list' && positional.length === 2) {
@@ -2273,7 +2296,7 @@ async function main(argv) {
       for (const skill of result.skills) console.log(`${skill.name}: ${skill.description}`);
       return;
     }
-    throw new CliError('use "skillshop library init [directory]" or "skillshop library list"');
+    throw new CliError('use "skillshop library init [directory] [--site | --no-site]" or "skillshop library list"');
   }
 
   if (command === 'download') {

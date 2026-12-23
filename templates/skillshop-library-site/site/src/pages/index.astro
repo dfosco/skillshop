@@ -1,0 +1,21 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Catalog from '../components/Catalog.jsx';
+import { gallery } from '../lib/library.mjs';
+const library = gallery();
+const base = import.meta.env.BASE_URL.replace(/\/$/, '') + '/';
+---
+<Layout title={library.title} library={library}>
+  <section class="grid md:grid-cols-[1fr_auto] items-end gap-8 pt-14 pb-12 sm:pt-20 sm:pb-16">
+    <div>
+      <p class="font-mono text-xs font-semibold tracking-widest uppercase text-accent mb-4">Skill library</p>
+      <h1 class="text-4xl sm:text-6xl font-semibold tracking-[-0.06em] leading-tight break-words">{library.title}</h1>
+      {library.description && <p class="text-muted text-lg sm:text-xl leading-relaxed max-w-2xl mt-5">{library.description}</p>}
+    </div>
+    <a href="https://github.com/dfosco/skillshop" class="rounded-xl border border-line bg-panel px-5 py-4 flex gap-4 items-center text-sm hover:border-accent">
+      <span><span class="block font-semibold">Using Skillshop</span><span class="block text-muted mt-1">Install &amp; sync skills</span></span>
+      <span aria-hidden="true" class="text-accent">↗</span>
+    </a>
+  </section>
+  <Catalog client:load skills={library.skills} base={base} />
+</Layout>

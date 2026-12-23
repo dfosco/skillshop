@@ -47,3 +47,10 @@ uninitialized project. Project-owned `.agents/instructions/` templates stay
 independent. If both library directories exist, `agents-content/` wins.
 If neither exists, the bundled template is used. Invalid or symlinked sources
 are rejected rather than silently replaced with bundled content.
+
+
+## Optional skills gallery
+
+Use `skillshop library init [directory] --site` to include an Astro, Base UI and Tailwind gallery in `site/` with client-side full-text search, skill detail pages and copyable install commands. Interactive initialization offers the same choice; use `--no-site` to skip it. Noninteractive initialization stays plain by default. You can add the gallery to an existing library without changing its skills or config.
+
+In `site/`, run `npm ci` and `npm run dev` (Node.js 22.12+). See `site/README.md` for customizing the gallery and deploying it. For public GitHub repositories, select **GitHub Actions** in Settings → Pages once, then the included workflow automatically builds and publishes the gallery on default-branch pushes. Private repositories are excluded from deployment.

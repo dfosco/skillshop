@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f7f8f3;
+  --color-panel: #ffffff;
+  --color-ink: #1b2420;
+  --color-muted: #606b64;
+  --color-line: #dce1d8;
+  --color-accent: #18684a;
+  --color-tint: #e7f2e7;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: #151c19;
+    --color-panel: #1c2520;
+    --color-ink: #ecf1e9;
+    --color-muted: #a4b3a8;
+    --color-line: #35423a;
+    --color-accent: #a3e4b7;
+    --color-tint: #263d30;
+  }
+}
+:root { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+.shell { width: min(1120px, calc(100% - 3rem)); margin-inline: auto; }
+@media (max-width: 640px) { .shell { width: calc(100% - 2rem); } }
+.brand-mark { display: grid; place-content: center; grid-auto-flow: column; align-items: baseline; border-radius: 9px; background: var(--color-ink); color: var(--color-paper); width: 34px; height: 34px; font: bold 22px/1 var(--font-mono); }
+.brand-mark span { color: #80ba76; }
+a, button, input, select { -webkit-tap-highlight-color: transparent; }
+button:not(:disabled), select { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.skip-link { position: absolute; transform: translateY(-150%); padding: 1rem; z-index: 20; background: var(--color-panel); }
+.skip-link:focus { transform: translateY(0); }
+.skill-prose { line-height: 1.8; overflow-wrap: anywhere; }
+.skill-prose h1, .skill-prose h2, .skill-prose h3, .skill-prose h4 { line-height: 1.25; font-weight: 650; letter-spacing: -.025em; margin: 1.65em 0 .6em; }
+.skill-prose h1 { font-size: 1.9rem; }
+.skill-prose h2 { font-size: 1.45rem; }
+.skill-prose h3 { font-size: 1.2rem; }
+.skill-prose p, .skill-prose ul, .skill-prose ol, .skill-prose blockquote, .skill-prose pre, .skill-prose table { margin: .85rem 0; }
+.skill-prose ul { list-style: disc; padding-left: 1.5rem; }
+.skill-prose ol { list-style: decimal; padding-left: 1.5rem; }
+.skill-prose a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 3px; }
+.skill-prose code { font-family: var(--font-mono); background: var(--color-tint); padding: .15em .35em; border-radius: .25em; font-size: .88em; }
+.skill-prose pre { background: var(--color-paper); border: 1px solid var(--color-line); border-radius: .5rem; padding: 1rem; overflow-x: auto; }
+.skill-prose pre code { background: none; padding: 0; white-space: pre; }
+.skill-prose blockquote { border-left: 3px solid var(--color-line); padding-left: 1rem; color: var(--color-muted); }
+.skill-prose table { display: block; overflow-x: auto; border-collapse: collapse; }
+.skill-prose td, .skill-prose th { border: 1px solid var(--color-line); padding: .5rem .75rem; text-align: left; }
+.skill-prose hr { border: 0; border-top: 1px solid var(--color-line); margin: 2rem 0; }

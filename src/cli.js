@@ -13,7 +13,7 @@ function help() {
   console.log(`
 Personal folder library commands:
 
-  skillshop library init [directory]
+  skillshop library init [directory] [--site | --no-site]
   skillshop library list
   skillshop download @<owner>/<skill> [--force]
   skillshop install @<owner>/<skill> [--global]

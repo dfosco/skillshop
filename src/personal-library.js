@@ -460,7 +460,72 @@ export function selectedLibraryRoot(stateHome) {
   return root;
 }
 
-export function initPersonalLibrary(directory, stateHome, templateRoot, { includeExample = true } = {}) {
+// The site bundle is optional and separate from the plain library template.
+function galleryPaths(root, templateRoot) {
+  const bundle = path.join(path.dirname(templateRoot), 'skillshop-library-site');
+  return {
+    entries: [
+      [path.join(bundle, 'site'), path.join(root, 'site')],
+      [path.join(bundle, 'pages.yml'), path.join(root, '.github', 'workflows', 'skillshop-pages.yml')],
+    ],
+    ignoreSource: path.join(bundle, 'site.gitignore'),
+    ignoreTarget: path.join(root, 'site', '.gitignore'),
+  };
+}
+
+function existsEvenIfSymlink(target) {
+  try { fs.lstatSync(target); return true; }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
+
+function checkGallery(root, templateRoot, skillsDirectory) {
+  const paths = galleryPaths(root, templateRoot);
+  const site = paths.entries[0][1];
+  if (skillsDirectory && (skillsDirectory === site || skillsDirectory.startsWith(site + path.sep))) {
+    throw cliError('gallery site conflicts with the configured skillsDirectory');
+  }
+  for (const [source, target] of paths.entries) {
+    if (!existsEvenIfSymlink(source)) throw cliError(`bundled gallery is missing: ${source}`);
+    ensureNoSymlink(root, target, 'gallery destination');
+  }
+  if (existsEvenIfSymlink(site)) {
+    if (!fs.lstatSync(site).isDirectory()) throw cliError(`gallery destination already exists: ${site}`);
+    const marker = path.join(site, 'gallery.config.json');
+    ensureNoSymlink(root, marker, 'gallery configuration');
+    if (!existsEvenIfSymlink(marker) || !fs.lstatSync(marker).isFile()) {
+      throw cliError(`gallery destination already exists: ${site}`);
+    }
+  }
+  const workflow = paths.entries[1][1];
+  if (existsEvenIfSymlink(workflow) && (!fs.lstatSync(workflow).isFile() || !existsEvenIfSymlink(site))) {
+    throw cliError(`gallery workflow destination already exists: ${workflow}`);
+  }
+  ensureNoSymlink(root, paths.ignoreTarget, 'gallery gitignore');
+  return paths;
+}
+
+function provisionGallery(root, templateRoot, skillsDirectory) {
+  const paths = checkGallery(root, templateRoot, skillsDirectory);
+  const created = [];
+  try {
+    for (const [source, target] of paths.entries) {
+      if (existsEvenIfSymlink(target)) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      created.push(target);
+      copyTree(source, target);
+    }
+    if (!existsEvenIfSymlink(paths.ignoreTarget)) {
+      created.push(paths.ignoreTarget);
+      copyTree(paths.ignoreSource, paths.ignoreTarget);
+    }
+  } catch (error) {
+    for (const target of created.reverse()) fs.rmSync(target, { recursive: true, force: true });
+    throw error;
+  }
+  return paths.entries[0][1];
+}
+
+export function initPersonalLibrary(directory, stateHome, templateRoot, { includeExample = true, includeSite = false } = {}) {
   const root = path.resolve(directory ?? path.join(os.homedir(), 'skillshop-library'));
   const rootExists = fs.existsSync(root);
   if (rootExists) checkLibraryRoot(root);
@@ -468,6 +533,7 @@ export function initPersonalLibrary(directory, stateHome, templateRoot, { includ
   const templateConfigPath = path.join(templateRoot, libraryConfigFileName);
   if (!fs.existsSync(templateConfigPath)) throw cliError(`bundled library template is missing: ${templateRoot}`);
   const existing = rootExists ? parseConfig(root) : null;
+  if (includeSite) checkGallery(root, templateRoot, existing?.skillsDirectory);
   let skillsDirectory;
   if (existing) {
     skillsDirectory = existing.skillsDirectory;
@@ -516,9 +582,10 @@ export function initPersonalLibrary(directory, stateHome, templateRoot, { includ
 
   const validatedRoot = checkLibraryRoot(root);
   parseConfig(validatedRoot);
+  const siteDirectory = includeSite ? provisionGallery(validatedRoot, templateRoot, skillsDirectory) : undefined;
   writeSelection(stateHome, validatedRoot);
   const skills = sourceSkills(validatedRoot, skillsDirectory ?? parseConfig(validatedRoot).skillsDirectory);
-  return { root: validatedRoot, skillsDirectory: skillsDirectory ?? parseConfig(validatedRoot).skillsDirectory, skills };
+  return { root: validatedRoot, skillsDirectory: skillsDirectory ?? parseConfig(validatedRoot).skillsDirectory, skills, ...(siteDirectory ? { siteDirectory } : {}) };
 }
 
 export function listPersonalSkills(stateHome) {

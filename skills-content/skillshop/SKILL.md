@@ -15,6 +15,7 @@ Use the `skillshop` CLI to manage personal folder libraries and their recorded i
 ```bash
 skillshop library init                 # selects ~/skillshop-library
 skillshop library init ./my-skills     # creates or adopts an existing folder
+skillshop library init ./my-skills --site # optionally add a static skills gallery
 skillshop library list
 skillshop download @alice/review       # adds source without installing
 skillshop install @alice/review        # downloads if missing, then installs locally
