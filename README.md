@@ -4,6 +4,21 @@ Skillshop installs and manages agent skills. For user-authored skills, a plain f
 
 The command is `skillshop`; `sk` runs the same CLI. The previous `skillz` command is no longer an executable alias. Existing `.skillz-lock` and `~/.skillz` state remain readable.
 
+## Install with a coding agent
+
+Give your coding agent this prompt.
+
+> Install skillshop from dfosco/skillshop on GitHub
+
+### Instructions for the agent
+
+1. Check that Node.js 18 or later and npm are available. Install the published CLI with `npm install --global skillshop@latest` and verify it with `skillshop --version`. No repository checkout is needed.
+2. Ask **“Would you like to start your skill library in `~/user/skillshop` or use another folder?”** If a library is already selected, offer to keep it. Wait for the user's choice before creating or switching libraries.
+3. For the suggested folder, run `skillshop library init "$HOME/user/skillshop"`. For another folder, expand a leading `~/` and pass the chosen absolute path as a single quoted argument to `skillshop library init`. Always supply the path explicitly. The CLI has a different default when the path is omitted.
+4. Run `skillshop library list` and verify the selected folder. Report the installed version, library path and where to add skills. If initialization fails, show the error and preserve existing files.
+
+Users can run `skillshop init` separately to choose which agents receive installed skills. This is optional and independent of library setup.
+
 ## For users: manage skills
 
 ### Install and configure Skillshop
