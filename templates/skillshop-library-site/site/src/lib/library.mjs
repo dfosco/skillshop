@@ -81,6 +81,6 @@ export function sourceUrl(info, relativePath) {
 export function installCommand(info, name) {
   const [owner, repo] = info.repository.split('/');
   if (owner && repo === 'skillshop-library') return `skillshop install @${owner}/${name}`;
-  if (info.url) return `git clone ${info.url}.git && skillshop library init ./${repo} --no-site && skillshop install ${name}`;
+  if (info.url) return `git clone ${info.url}.git && skillshop library init ./${repo} && skillshop install ${name}`;
   return `skillshop install ${name}`;
 }
