@@ -36,22 +36,36 @@ export function parseGitHubSkillReference(reference) {
   return { owner: parts[0], name: parts[1], repository: `https://github.com/${parts[0]}/skillshop-library.git` };
 }
 
-function gitEnvironment() {
-  return {
+function gitEnvironment(useUserConfiguration) {
+  const env = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_ALLOW_PROTOCOL: 'https:file'
+    GIT_ALLOW_PROTOCOL: 'https:ssh:file'
   };
+  if (!useUserConfiguration) {
+    env.GIT_CONFIG_NOSYSTEM = '1';
+    env.GIT_CONFIG_GLOBAL = '/dev/null';
+  }
+  // Keep Git pointed at the temporary repository even when invoked from a Git hook.
+  for (const name of [
+    'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_IMPLICIT_WORK_TREE', 'GIT_PREFIX',
+    'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_INDEX_FILE',
+    'GIT_GRAFT_FILE', 'GIT_SHALLOW_FILE', 'GIT_REPLACE_REF_BASE'
+  ]) {
+    delete env[name];
+  }
+  return env;
 }
 
-function git(args, { cwd, encoding = 'utf8', maxBuffer = 64 * 1024 * 1024 } = {}) {
-  const result = spawnSync('git', args, { cwd, encoding, env: gitEnvironment(), maxBuffer });
+function git(args, { cwd, useUserConfiguration = false, encoding = 'utf8', maxBuffer = 64 * 1024 * 1024 } = {}) {
+  const result = spawnSync('git', args, { cwd, encoding, env: gitEnvironment(useUserConfiguration), maxBuffer });
   if (result.error) throw fail(`could not run Git: ${result.error.message}`);
   if (result.status !== 0) {
-    const message = encoding === null ? result.stderr?.toString('utf8') : result.stderr;
-    throw fail(`Git ${args[0]} failed${message?.trim() ? `: ${message.trim()}` : ''}`);
+    const message = result.stderr?.toString('utf8').trim();
+    const authenticationFailure = useUserConfiguration &&
+      /authentication failed|could not read (?:username|password)|repository not found|permission denied \(publickey\)/i.test(message);
+    const hint = authenticationFailure ? '\nFor private libraries, verify that Git is configured with credentials that can read the repository.' : '';
+    throw fail(`Git ${args[0]} failed${message ? `: ${message}` : ''}${hint}`);
   }
   return result.stdout;
 }
@@ -161,15 +175,16 @@ function stageSkill(repositoryDir, commit, skillPath, name, stagingRoot) {
 function fetchSkill(reference, temporaryRoot) {
   const bareRepository = path.join(temporaryRoot, 'repository.git');
   fs.mkdirSync(bareRepository, { recursive: true });
-  git(['init', '--bare', '--quiet', bareRepository]);
-  const symbolicRefs = git(['ls-remote', '--symref', reference.repository, 'HEAD']);
+  git(['init', '--bare', '--quiet', bareRepository], { cwd: temporaryRoot });
+  const remoteOptions = { cwd: bareRepository, useUserConfiguration: true };
+  const symbolicRefs = git(['ls-remote', '--symref', reference.repository, 'HEAD'], remoteOptions);
   const headReference = symbolicRefs.split(/\r?\n/).find((line) => line.startsWith('ref: ') && line.endsWith('\tHEAD'));
   const headObject = symbolicRefs.split(/\r?\n/).find((line) => /^[a-f0-9]{40,64}\tHEAD$/.test(line));
   if (!headReference || !headObject) throw fail(`could not discover the default branch for ${reference.repository}`);
   const branchRef = headReference.slice('ref: '.length, -'\tHEAD'.length);
   if (!branchRef.startsWith('refs/heads/')) throw fail('GitHub repository default is not a branch');
   git(['-C', bareRepository, 'check-ref-format', branchRef]);
-  git(['-C', bareRepository, 'fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', reference.repository, branchRef]);
+  git(['fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', reference.repository, branchRef], remoteOptions);
   const commit = git(['-C', bareRepository, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}']).trim();
   if (!/^[a-f0-9]{40,64}$/.test(commit)) throw fail('Git returned an invalid commit identifier');
   const config = readRemoteConfig(bareRepository, commit);

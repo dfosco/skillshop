@@ -27,7 +27,18 @@ function fixture() {
   fs.writeFileSync(shim, `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const args = process.argv.slice(2).map((value) => value === process.env.SKILLSHOP_TEST_GITHUB_URL ? process.env.SKILLSHOP_TEST_GITHUB_REPO : value);
+const url = process.env.SKILLSHOP_TEST_GITHUB_URL;
+const originalArgs = process.argv.slice(2);
+if (originalArgs.includes(url) && process.env.SKILLSHOP_TEST_PRIVATE_REPO === '1') {
+  const credentials = spawnSync(process.env.SKILLSHOP_REAL_GIT, ['credential', 'fill'], {
+    input: 'url=' + url + '\\n\\n', encoding: 'utf8'
+  });
+  if (credentials.status !== 0 || !credentials.stdout.split('\\n').includes('password=fixture-token')) {
+    process.stderr.write('fixture authentication failed\\n');
+    process.exit(1);
+  }
+}
+const args = originalArgs.map((value) => value === url ? process.env.SKILLSHOP_TEST_GITHUB_REPO : value);
 fs.appendFileSync(process.env.SKILLSHOP_TEST_GIT_LOG, JSON.stringify(args) + '\\n');
 const result = spawnSync(process.env.SKILLSHOP_REAL_GIT, args, { encoding: null });
 if (result.stdout) process.stdout.write(result.stdout);
@@ -40,6 +51,8 @@ process.exitCode = result.status ?? 1;
     env: {
       ...process.env,
       HOME: home,
+      GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'),
+      GIT_CONFIG_NOSYSTEM: '1',
       SKILLSHOP_HOME: stateHome,
       PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`,
       SKILLSHOP_REAL_GIT: realGit,
@@ -173,6 +186,52 @@ test('qualified install downloads once, installs from the library and reuses sam
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
+});
+
+test('qualified install authenticates to a private library using the caller’s Git credential helper', (t) => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const remote = createRemote(f.root);
+  f.env.SKILLSHOP_TEST_PRIVATE_REPO = '1';
+  f.env.GIT_DIR = path.join(f.project, '.git');
+  fs.writeFileSync(path.join(f.home, '.git-credentials'), 'https://alice:fixture-token@github.com\n');
+  execFileSync(realGit, ['config', '--local', 'credential.helper', 'store'], { cwd: f.project });
+
+  const args = ['install', '@alice/example'];
+  const library = path.join(f.home, 'skillshop-library');
+  const installed = path.join(f.project, '.agents', 'skills', 'example');
+  const rejected = run(f, args, remote.bare);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /fixture authentication failed/);
+  assert.match(rejected.stderr, /verify that Git is configured with credentials/);
+  assert.equal(fs.existsSync(library), false);
+  assert.equal(fs.existsSync(installed), false);
+
+  execFileSync(realGit, ['config', '--global', 'credential.https://github.com.helper', 'store'], { env: f.env });
+  const output = runOk(f, args, remote.bare);
+  assert.doesNotMatch(output, /fixture-token/);
+  assert.deepEqual(treeSnapshot(installed), treeSnapshot(remote.skillPath));
+  const origin = JSON.parse(digest(path.join(library, 'skillshop-library-sources.json'))).skills.example;
+  assert.deepEqual(origin, { repository: remoteUrl, commit: remote.commit });
+});
+
+test('qualified install follows the caller’s GitHub SSH URL rewrite', (t) => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  const remote = createRemote(f.root);
+  const ssh = path.join(f.fakeBin, 'ssh');
+  fs.writeFileSync(ssh, `#!/bin/sh
+[ "$1" = "git@github.com" ] && [ "$2" = "git-upload-pack '/alice/skillshop-library.git'" ] || exit 1
+exec "$SKILLSHOP_REAL_GIT" upload-pack "$SKILLSHOP_TEST_GITHUB_REPO"
+`, { mode: 0o755 });
+  f.env.SKILLSHOP_TEST_GITHUB_URL = '';
+  f.env.GIT_SSH = ssh;
+  f.env.GIT_SSH_VARIANT = 'simple';
+  delete f.env.GIT_SSH_COMMAND;
+  execFileSync(realGit, ['config', '--global', 'url.ssh://git@github.com/.insteadOf', 'https://github.com/'], { env: f.env });
+
+  runOk(f, ['install', '@alice/example'], remote.bare);
+  assert.deepEqual(treeSnapshot(path.join(f.project, '.agents', 'skills', 'example')), treeSnapshot(remote.skillPath));
 });
 
 test('qualified global install targets the configured user skills path', () => {
