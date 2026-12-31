@@ -1,9 +1,9 @@
 ---
 name: skillshop
-description: Manage personal folder skill libraries, GitHub skill downloads, owned-copy sync, repository-local agent skills, Skillshop upgrades, and project agent instructions. Use when the user asks to initialize or list a personal library, download or install @owner/skill, install a bare personal skill name, sync personal sources, manage Skillshop copies, upgrade Skillshop, or initialize, render, or check project AGENTS.md instructions.
+description: Manage personal folder skill libraries, GitHub skill downloads, local skill aliases, installed skill copies, Skillshop upgrades, and project agent instructions. Use when asked to initialize a library, install or alias a skill, sync installed copies, upgrade Skillshop, or manage project AGENTS.md instructions.
 metadata:
   author: Daniel Fosco
-  version: "2026.10.28.1"
+  version: "2026.12.31"
 ---
 
 # Skillshop — Personal Skill Libraries and Local Registry
@@ -51,6 +51,12 @@ skillshop dependency remove review
 `dependency add` declares a GitHub skill in project-root `skillshop.json` and resolves its tag, branch or commit into an exact commit and complete-tree SHA-256 integrity in `skillshop-lock.json`. Commit both files. `skillsDirectory` defaults to `.agents/skills` and is project-owned, independent of user agent selection. Restore reuses the locked commit even when upstream refs move. `ci` and `install --frozen-lockfile` refuse missing/stale locks. These operations bypass personal libraries and unrelated legacy state. Dependency copies are not changed by personal sync, named update or CLI upgrade. Use npm's own lockfile for npm-distributed package dependencies.
 
 All installers record/check ownership in the destination `.skillshop-lock`; unmanaged/foreign-owned collisions must fail. Package updates prune removed declarations only for that same package owner. Import `--force` authorizes replacement of the same package-import owner, not adoption of arbitrary directories.
+
+## Alias an installed skill
+
+Run `skillshop alias <name> <installed-skill>` to install a project shortcut. Pass `--global` to create a user-level alias for a skill installed globally. A project alias can target a skill installed locally or globally for the same agent. Use a distinct alias name and target the actual skill. When invoked, the alias tells the agent to read the target's current `SKILL.md` and follow it with the original request and arguments.
+
+Aliases live in agent install directories and stay local. Keep them out of personal source libraries, Git commits, galleries, and npm exports. Remove an alias with `skillshop uninstall <name>` using the same scope as creation. To change the target, remove the alias and create it again.
 
 ## Configure agents
 

@@ -57,6 +57,7 @@ export function readLibrary(root = libraryRoot) {
     const match = raw.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/);
     if (!match) throw new Error(`Missing front matter: ${manifest}`);
     const data = parse(match[1], { maxAliasCount: 0 });
+    if (typeof data?.metadata?.['skillshop-alias'] === 'string') continue;
     if (data?.name !== entry.name || typeof data.description !== 'string' || !data.description.trim()) throw new Error(`Invalid name or description: ${manifest}`);
     const tags = Array.isArray(data.tags) ? data.tags.filter(v => typeof v === 'string') : typeof data.tags === 'string' ? data.tags.split(',').map(v => v.trim()).filter(Boolean) : [];
     const metadata = data.metadata || {};

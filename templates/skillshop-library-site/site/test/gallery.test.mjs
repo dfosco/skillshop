@@ -16,7 +16,11 @@ test('reads configured paths and YAML metadata; searches full body with ranking'
       fs.mkdirSync(dir, {recursive: true});
       fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: >-\n  ${description}\ntags: [workflow]\nmetadata:\n  version: 1.2\n---\n${body}\n`);
     }
+    const alias = path.join(root, 'custom', 'shortcut');
+    fs.mkdirSync(alias);
+    fs.writeFileSync(path.join(alias, 'SKILL.md'), '---\nname: shortcut\ndescription: Local shortcut\nmetadata:\n  skillshop-alias: "alpha"\n---\nPrivate alias contents\n');
     const skills = readLibrary(root);
+    assert.deepEqual(skills.map(({ name }) => name), ['alpha', 'needle']);
     assert.deepEqual(searchSkills(skills, 'NEEDLE', '', 'relevance').map(s => s.name), ['needle', 'alpha']);
     assert.deepEqual(searchSkills(skills, 'rare needle', 'workflow').map(s => s.name), ['alpha']);
     assert.equal(searchSkills(skills, 'not found').length, 0);

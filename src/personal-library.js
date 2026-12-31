@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isAliasManifest } from './skill-alias.js';
 
 export const libraryConfigFileName = 'skillshop-library.json';
 export const librarySelectionFileName = 'library-selection.json';
@@ -66,7 +67,7 @@ function unquote(value) {
   return trimmed;
 }
 
-function skillManifest(skillDirectory, name) {
+function skillManifest(skillDirectory, name, { skipAlias = false } = {}) {
   const manifestPath = path.join(skillDirectory, 'SKILL.md');
   let stat;
   try {
@@ -77,6 +78,10 @@ function skillManifest(skillDirectory, name) {
   }
   if (!stat.isFile() || stat.isSymbolicLink()) throw cliError(`${name}/SKILL.md must be a regular file`);
   const contents = fs.readFileSync(manifestPath, 'utf8');
+  if (isAliasManifest(contents)) {
+    if (skipAlias) return null;
+    throw cliError(`${name} is a local alias and cannot be used as a library source`);
+  }
   const lines = contents.split(/\r?\n/);
   if (lines[0] !== '---') throw cliError(`${name}/SKILL.md has no front matter`);
   const end = lines.indexOf('---', 1);
@@ -166,7 +171,7 @@ function sourceSkills(root, skillsDirectory) {
       if (manifestStat.isSymbolicLink()) throw cliError(`${manifestPath} contains a symlink`);
       if (!manifestStat.isFile()) throw cliError(`${manifestPath} must be a regular file`);
       validateTree(root, skillDirectory);
-      return skillManifest(skillDirectory, entry.name);
+      return skillManifest(skillDirectory, entry.name, { skipAlias: true });
     })
     .filter(Boolean)
     .sort((left, right) => left.name.localeCompare(right.name));
@@ -408,8 +413,8 @@ function directSkillNames(root) {
       throw cliError(`library contains a symlinked skill directory: ${path.join(root, entry.name)}`);
     }
     if (!entry.isDirectory() || entry.name === '.git' || entry.name === 'skills') continue;
-    if (fs.existsSync(path.join(root, entry.name, 'SKILL.md'))) {
-      skillManifest(path.join(root, entry.name), entry.name);
+    if (fs.existsSync(path.join(root, entry.name, 'SKILL.md')) &&
+        skillManifest(path.join(root, entry.name), entry.name, { skipAlias: true })) {
       names.push(entry.name);
     }
   }

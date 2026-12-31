@@ -27,6 +27,7 @@ import {
   validatePersonalSkillDirectory
 } from './personal-library.js';
 import { downloadPersonalSkill, GitHubLibraryError } from './github-library.js';
+import { isAliasManifest, renderAliasManifest } from './skill-alias.js';
 import {
   assertRegularPath, readInstallationManifest, writeInstallationManifest,
   readInstallationIndex, registerInstallationDirectory, sameOwner
@@ -222,6 +223,7 @@ function printHelp() {
   skillshop agents --global
   skillshop <name> [--version <version>] [--global]
   skillshop install <name> [--version <version>] [--global]
+  skillshop alias <name> <installed-skill> [--global]
   skillshop uninstall <name> [--global]
   skillshop upgrade
   skillshop update [name]
@@ -236,6 +238,7 @@ function printHelp() {
 
 Install, uninstall, and update agent skills.
 Personal folder libraries are the source of truth for user-authored skills. Initialize or select one with skillshop library init [directory] [--site | --no-site], list it with skillshop library list, download a source with skillshop download @owner/skill, and install it with skillshop install @owner/skill. Bare names install from the selected library.
+skillshop alias creates a local shortcut to an installed skill. Use skillshop uninstall to remove the shortcut.
 skillshop sync propagates personal source edits and removals without fetching upstream. It can also adopt tracked legacy bundled copies into the selected library when all surviving copies agree; init itself never migrates.
 
 Agent instructions:
@@ -497,7 +500,8 @@ function lockedTargets(root, name, entry) {
 }
 
 function inferredSkillDirectories(root, lock, cwd) {
-  const preferredName = lock.skills.skillshop ? 'skillshop' : lock.skills.skillz ? 'skillz' : Object.keys(lock.skills).sort()[0];
+  const preferredName = ['skillshop', 'skillz', ...Object.keys(lock.skills).sort()]
+    .find((name) => Object.hasOwn(lock.skills, name) && lock.skills[name].source?.kind !== 'alias');
   if (!preferredName) return [path.join(resolveAgentDir(cwd), 'skills')];
   return lockedTargets(root, preferredName, lock.skills[preferredName]).map((target) => path.dirname(target));
 }
@@ -836,12 +840,12 @@ function repairTrackedSkills(root, lock) {
       delete lock.skills[name];
       continue;
     }
-    if (root && entry.source?.kind === 'personal-library') {
+    if (root && ['personal-library', 'alias'].includes(entry.source?.kind)) {
       entry.paths = targets.map((target) => relativePath(root, target));
       continue;
     }
     for (const target of targets) {
-      if (!root && entry.copies?.[target]?.source?.kind === 'personal-library') continue;
+      if (!root && ['personal-library', 'alias'].includes(entry.copies?.[target]?.source?.kind)) continue;
       const manifestPath = path.join(target, 'SKILL.md');
       assertLocalDestination(root ?? os.homedir(), manifestPath, `manifest for ${name}`);
       const installation = root ? entry : entry.copies?.[target] ?? {};
@@ -1042,7 +1046,7 @@ function syncPersonalCopies(cwd) {
     }
     return libraryInfo.get(name);
   };
-  const isUnknownSource = (source) => source != null && source.kind !== 'personal-library' && !isLegacyBundleSource(source);
+  const isUnknownSource = (source) => source != null && !['personal-library', 'alias'].includes(source.kind) && !isLegacyBundleSource(source);
   const legacyGroups = new Map();
   const personalItems = [];
   const unknownSourceNames = new Set();
@@ -1326,6 +1330,9 @@ function lockEntry(root, results) {
 function resolvedInstallSource(name, stateHome, { existing = null, requested = false, selectedRoot = undefined, personalOnly = false } = {}) {
   const allRecordedSources = [existing?.source, ...Object.values(existing?.copies ?? {}).map((copy) => copy?.source)]
     .filter((source) => source != null);
+  if (allRecordedSources.some((source) => source.kind === 'alias')) {
+    throw new CliError(`${name} is already installed as an alias; uninstall it before installing another skill under that name`);
+  }
   if (personalOnly && allRecordedSources.some((source) => source.kind !== 'personal-library' && !isLegacyBundleSource(source))) {
     throw new CliError(`${name} has an ownership record with an unknown source kind; refusing to replace it`);
   }
@@ -1627,7 +1634,9 @@ function installLocal(name, requestedVersion, cwd) {
   if (personalOnly && existing?.source && existing.source.kind !== 'personal-library' && !isLegacyBundleSource(existing.source)) {
     throw new CliError(`${name} has an ownership record with an unknown source kind; refusing to replace it`);
   }
-  const names = personalOnly ? [name] : [...new Set([...Object.keys(lock.skills), name, 'skillshop'])].sort();
+  const names = personalOnly ? [name] : [...new Set([...Object.keys(lock.skills), name, 'skillshop'])]
+    .filter((skillName) => skillName === name || lock.skills[skillName]?.source?.kind !== 'alias')
+    .sort();
   const installs = names.map((skillName) => {
     const metadata = resolvedInstallSource(skillName, skillshopHome(), {
       existing: lock.skills[skillName],
@@ -1678,6 +1687,93 @@ function installLocal(name, requestedVersion, cwd) {
   console.log(`Wrote installation manifests for ${root}`);
 }
 
+function aliasDestinations(root, cwd, installedPaths, targetName) {
+  const config = readConfig();
+  const home = os.homedir();
+  const agents = config ? configuredAgents(config) : agentOptions.filter(({ id }) => root || id === 'codex');
+  const directories = new Map(agents.map((agent) => [
+    root ? path.join(root, agent.local) : path.join(home, agent.global),
+    root ? path.join(home, agent.global) : null
+  ]));
+  if (root && !config) {
+    for (const directory of [...installationDirectories(root), path.join(resolveAgentDir(cwd), 'skills'), ...installedPaths.map((target) => path.dirname(target))]) {
+      if (!directories.has(directory)) directories.set(directory, null);
+    }
+  }
+
+  const eligible = [];
+  for (const [directory, fallback] of directories) {
+    const manifest = [directory, fallback].filter(Boolean)
+      .map((candidate) => path.join(candidate, targetName, 'SKILL.md'))
+      .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
+    if (!manifest) continue;
+    if (isAliasManifest(fs.readFileSync(manifest, 'utf8'))) throw new CliError(`${targetName} is itself an alias; use its target skill directly`);
+    eligible.push(directory);
+  }
+  return uniqueDestinations(eligible);
+}
+
+function installAlias(name, targetName, cwd, globalInstall) {
+  validateSkillName(name);
+  validateSkillName(targetName);
+  if (name === targetName) throw new CliError('an alias must have a different name from its target skill');
+
+  const root = globalInstall ? null : findLockRoot(cwd) ?? projectRoot(cwd);
+  const lock = root ? readLock(root) : readGlobalSkills();
+  const pathsFor = (skill, entry) => root ? lockedTargets(root, skill, entry) : globalTargets(skill, entry);
+  const targetEntry = Object.hasOwn(lock.skills, targetName) ? lock.skills[targetName] : null;
+  const directories = aliasDestinations(root, cwd, targetEntry ? pathsFor(targetName, targetEntry) : [], targetName);
+  if (!directories.length) throw new CliError(`${targetName} is not installed for the selected ${root ? 'project' : 'global'} agents`);
+
+  const entry = Object.hasOwn(lock.skills, name) ? lock.skills[name] : null;
+  const previous = entry ? pathsFor(name, entry) : [];
+  for (const target of previous) {
+    const source = entry.copies?.[target]?.source ?? entry.source;
+    if (source?.kind !== 'alias' || source.target !== targetName) {
+      throw new CliError(`${name} already has another installation in this scope; uninstall it before creating the alias`);
+    }
+  }
+  const targets = directories.map((directory) => path.join(directory, name));
+  assertTargetsAvailable(name, targets, previous, root);
+  for (const target of targets) assertLocalDestination(root ?? os.homedir(), target, `alias installation for ${name}`);
+  const toCreate = targets.filter((target) => !fs.existsSync(target));
+  if (!toCreate.length) {
+    console.log(`Alias ${name} for ${targetName} is already installed`);
+    return;
+  }
+
+  const source = { kind: 'alias', target: targetName };
+  const nextPaths = uniqueDestinations([...previous, ...targets]);
+  const next = root ? { source, paths: nextPaths.map((target) => relativePath(root, target)) } : {
+    paths: nextPaths,
+    copies: Object.fromEntries(nextPaths.map((target) => [target, { source }]))
+  };
+  const persist = () => root ? writeLock(root, lock) : writeGlobalSkills(lock);
+  const created = [];
+  try {
+    for (const target of toCreate) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.mkdirSync(target);
+      created.push(target);
+      for (const filename of ['.gitignore', '.npmignore']) fs.writeFileSync(path.join(target, filename), '*\n');
+      fs.writeFileSync(path.join(target, 'SKILL.md'), renderAliasManifest(name, targetName));
+    }
+    lock.skills[name] = next;
+    persist();
+    if (root) registerRepository(root);
+  } catch (error) {
+    for (const target of created) fs.rmSync(target, { recursive: true, force: true });
+    if (lock.skills[name] === next) {
+      if (entry) lock.skills[name] = entry;
+      else delete lock.skills[name];
+      try { persist(); }
+      catch (rollbackError) { throw new CliError(`${error.message}; could not restore alias ownership: ${rollbackError.message}`); }
+    }
+    throw error;
+  }
+  for (const target of created) console.log(`Installed alias ${name} for ${targetName} at ${target}`);
+}
+
 function uninstallGlobal(name) {
   const globalSkills = readGlobalSkills();
   const entry = globalSkills.skills[name];
@@ -1725,7 +1821,10 @@ function updateLocal(requestedName, cwd, options = {}) {
     throw new CliError(`${requestedName} is not listed in ${path.join(root, lockFileName)}`);
   }
 
-  const names = requestedName ? [requestedName] : Object.keys(lock.skills);
+  if (requestedName && lock.skills[requestedName].source?.kind === 'alias') {
+    throw new CliError(`${requestedName} is an alias and follows its installed target automatically`);
+  }
+  const names = requestedName ? [requestedName] : Object.keys(lock.skills).filter((name) => lock.skills[name].source?.kind !== 'alias');
   const config = readConfig();
   const skillDirectories = localSkillDirectories(root, lock, cwd);
 
@@ -1875,18 +1974,19 @@ function refreshManagedLock(root, lock, { global = false, summary }) {
   for (const name of Object.keys(lock.skills).sort()) {
     const entry = lock.skills[name];
     try {
-      if (root && entry.source?.kind === 'personal-library') {
+      if (root && ['personal-library', 'alias'].includes(entry.source?.kind)) {
         summary.unchanged += (Array.isArray(entry.paths) ? entry.paths.length : 1);
         continue;
       }
-      if (global && entry.paths?.length && entry.paths.every((target) => entry.copies?.[target]?.source?.kind === 'personal-library')) {
+      const skipGlobalCopy = (target) => ['personal-library', 'alias'].includes(entry.copies?.[target]?.source?.kind);
+      if (global && entry.paths?.length && entry.paths.every(skipGlobalCopy)) {
         summary.unchanged += entry.paths.length;
         continue;
       }
       const metadata = skillMetadata(name);
       const allTargets = global ? globalTargets(name, entry) : lockedTargets(root, name, entry);
-      const personalTargets = global ? allTargets.filter((target) => entry.copies?.[target]?.source?.kind === 'personal-library') : [];
-      const targets = global ? allTargets.filter((target) => !personalTargets.includes(target)) : allTargets;
+      const skippedTargets = global ? allTargets.filter(skipGlobalCopy) : [];
+      const targets = global ? allTargets.filter((target) => !skipGlobalCopy(target)) : allTargets;
       const base = global ? os.homedir() : root;
       const existingTargets = [];
       for (const target of targets) {
@@ -1895,8 +1995,8 @@ function refreshManagedLock(root, lock, { global = false, summary }) {
       }
 
       if (!existingTargets.length) {
-        if (personalTargets.length) {
-          entry.paths = personalTargets;
+        if (skippedTargets.length) {
+          entry.paths = skippedTargets;
           changed = true;
         } else {
           delete lock.skills[name];
@@ -1925,7 +2025,7 @@ function refreshManagedLock(root, lock, { global = false, summary }) {
       }
 
       if (global) {
-        const keptTargets = [...personalTargets, ...(skillFailed ? targets : successfulTargets)];
+        const keptTargets = [...skippedTargets, ...(skillFailed ? targets : successfulTargets)];
         entry.paths = keptTargets;
         entry.copies ??= {};
         for (const target of successfulTargets) {
@@ -2424,6 +2524,14 @@ async function main(argv) {
     return;
   }
 
+  if (command === 'alias') {
+    if (positional.length !== 3 || requestedVersion || pushUpdate || agentsTargets.length) {
+      throw new CliError('Usage: skillshop alias <name> <installed-skill> [--global]');
+    }
+    installAlias(positional[1], positional[2], process.cwd(), globalInstall);
+    return;
+  }
+
   if (command === 'upgrade') {
     if (positional.length !== 1 || requestedVersion || globalInstall || pushUpdate || agentsTargets.length) {
       throw new CliError('upgrade does not accept arguments or options');
@@ -2559,7 +2667,7 @@ function isPersonalLibraryInvocation(argv) {
     const args = argv.filter((argument) => argument !== '--help' && argument !== '-h' && argument !== '--force');
     const positional = parseArgs(args).positional;
     const command = positional[0];
-    if (command === 'library' || command === 'download' || command === 'sync') return true;
+    if (['library', 'download', 'sync', 'alias'].includes(command)) return true;
     const remoteInstall = ['install', 'i', 'add'].includes(command) && positional.length === 2 &&
       (positional[1].includes('/') || positional[1].startsWith('@'));
     // Remote-reference attempts may download before installing. Do not reconcile

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { normalizeSkillSpecifier, parseSkillSpecifier } from './specifier.js';
+import { isAliasManifest } from './skill-alias.js';
 
 export const SKILLSHOP_LIBRARY_FILE = 'skillshop.library.json';
 export const SKILLSHOP_MANIFEST_FILE = 'skillshop.manifest.mjs';
@@ -102,9 +103,12 @@ export function resolveLocalSkill(root, specifier, library = readSkillLibrary(ro
   if (path.normalize(realSource) !== path.normalize(sourceDir)) {
     throw new Error(`Skill ${normalized} source must not use symlinks because npm packages omit symbolic links`);
   }
+  const manifestPath = path.join(realSource, 'SKILL.md');
+  if (fs.lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile() && isAliasManifest(fs.readFileSync(manifestPath, 'utf8'))) {
+    throw new Error(`Skill ${normalized} is a local alias and cannot be exported`);
+  }
   assertNoParentIgnores(packageRoot, realSource, normalized);
   assertNoSymlinks(realSource, normalized);
-  const manifestPath = path.join(realSource, 'SKILL.md');
   if (!fs.existsSync(manifestPath) || !fs.statSync(manifestPath).isFile()) {
     throw new Error(`Skill ${normalized} is missing a regular SKILL.md file`);
   }
