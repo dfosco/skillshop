@@ -223,7 +223,7 @@ function printHelp() {
   skillshop agents --global
   skillshop <name> [--version <version>] [--global]
   skillshop install <name> [--version <version>] [--global]
-  skillshop alias <name> <installed-skill> [--global]
+  skillshop alias <name> <installed-skill> [--local | --global]
   skillshop uninstall <name> [--global]
   skillshop upgrade
   skillshop update [name]
@@ -238,7 +238,7 @@ function printHelp() {
 
 Install, uninstall, and update agent skills.
 Personal folder libraries are the source of truth for user-authored skills. Initialize or select one with skillshop library init [directory] [--site | --no-site], list it with skillshop library list, download a source with skillshop download @owner/skill, and install it with skillshop install @owner/skill. Bare names install from the selected library.
-skillshop alias creates a local shortcut to an installed skill. Use skillshop uninstall to remove the shortcut.
+skillshop alias creates a shortcut beside the installed target. If the target is installed in both scopes, use --local or --global to choose one. Use skillshop uninstall to remove the shortcut.
 skillshop sync propagates personal source edits and removals without fetching upstream. It can also adopt tracked legacy bundled copies into the selected library when all surviving copies agree; init itself never migrates.
 
 Agent instructions:
@@ -1687,43 +1687,36 @@ function installLocal(name, requestedVersion, cwd) {
   console.log(`Wrote installation manifests for ${root}`);
 }
 
-function aliasDestinations(root, cwd, installedPaths, targetName) {
-  const config = readConfig();
-  const home = os.homedir();
-  const agents = config ? configuredAgents(config) : agentOptions.filter(({ id }) => root || id === 'codex');
-  const directories = new Map(agents.map((agent) => [
-    root ? path.join(root, agent.local) : path.join(home, agent.global),
-    root ? path.join(home, agent.global) : null
-  ]));
-  if (root && !config) {
-    for (const directory of [...installationDirectories(root), path.join(resolveAgentDir(cwd), 'skills'), ...installedPaths.map((target) => path.dirname(target))]) {
-      if (!directories.has(directory)) directories.set(directory, null);
-    }
+function aliasScope(root, cwd, targetName) {
+  const lock = root ? readLock(root) : readGlobalSkills();
+  const pathsFor = (skill, entry) => root ? lockedTargets(root, skill, entry) : globalTargets(skill, entry);
+  const directories = installationDirectories(root);
+  if (root) directories.push(path.join(resolveAgentDir(cwd), 'skills'), path.join(root, '.codex', 'skills'));
+  if (Object.hasOwn(lock.skills, targetName)) {
+    directories.push(...pathsFor(targetName, lock.skills[targetName]).map((target) => path.dirname(target)));
   }
-
-  const eligible = [];
-  for (const [directory, fallback] of directories) {
-    const manifest = [directory, fallback].filter(Boolean)
-      .map((candidate) => path.join(candidate, targetName, 'SKILL.md'))
-      .find((candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile());
-    if (!manifest) continue;
-    if (isAliasManifest(fs.readFileSync(manifest, 'utf8'))) throw new CliError(`${targetName} is itself an alias; use its target skill directly`);
-    eligible.push(directory);
-  }
-  return uniqueDestinations(eligible);
+  const installed = uniqueDestinations(directories)
+    .map((directory) => path.join(directory, targetName, 'SKILL.md'))
+    .filter((manifest) => fs.statSync(manifest, { throwIfNoEntry: false })?.isFile());
+  return installed.length ? { root, lock, pathsFor, installed } : null;
 }
 
-function installAlias(name, targetName, cwd, globalInstall) {
+function installAlias(name, targetName, cwd, scope) {
   validateSkillName(name);
   validateSkillName(targetName);
   if (name === targetName) throw new CliError('an alias must have a different name from its target skill');
 
-  const root = globalInstall ? null : findLockRoot(cwd) ?? projectRoot(cwd);
-  const lock = root ? readLock(root) : readGlobalSkills();
-  const pathsFor = (skill, entry) => root ? lockedTargets(root, skill, entry) : globalTargets(skill, entry);
-  const targetEntry = Object.hasOwn(lock.skills, targetName) ? lock.skills[targetName] : null;
-  const directories = aliasDestinations(root, cwd, targetEntry ? pathsFor(targetName, targetEntry) : [], targetName);
-  if (!directories.length) throw new CliError(`${targetName} is not installed for the selected ${root ? 'project' : 'global'} agents`);
+  const project = scope === 'global' ? null :
+    findLockRoot(cwd, { required: false }) ?? projectRoot(cwd, { required: false });
+  const local = project ? aliasScope(project, cwd, targetName) : null;
+  const global = scope === 'local' ? null : aliasScope(null, cwd, targetName);
+  if (local && global) throw new CliError(`${targetName} is installed locally and globally; select --local or --global`);
+  const selected = local ?? global;
+  if (!selected) throw new CliError(`${targetName} is not installed${scope ? ` in the ${scope} scope` : ''}`);
+  const { root, lock, pathsFor, installed } = selected;
+  for (const manifest of installed) {
+    if (isAliasManifest(fs.readFileSync(manifest, 'utf8'))) throw new CliError(`${targetName} is itself an alias; use its target skill directly`);
+  }
 
   const entry = Object.hasOwn(lock.skills, name) ? lock.skills[name] : null;
   const previous = entry ? pathsFor(name, entry) : [];
@@ -1733,7 +1726,7 @@ function installAlias(name, targetName, cwd, globalInstall) {
       throw new CliError(`${name} already has another installation in this scope; uninstall it before creating the alias`);
     }
   }
-  const targets = directories.map((directory) => path.join(directory, name));
+  const targets = installed.map((manifest) => path.join(path.dirname(path.dirname(manifest)), name));
   assertTargetsAvailable(name, targets, previous, root);
   for (const target of targets) assertLocalDestination(root ?? os.homedir(), target, `alias installation for ${name}`);
   const toCreate = targets.filter((target) => !fs.existsSync(target));
@@ -1780,7 +1773,8 @@ function uninstallGlobal(name) {
   if (!entry) throw new CliError(`${name} is not a Skillshop-managed global installation`);
   const config = readConfig();
   const directories = config ? configuredSkillDirectories(config, 'global') : [path.join(os.homedir(), '.agents', 'skills')];
-  const targets = globalTargets(name, entry).filter((target) => directories.includes(path.dirname(target)));
+  const targets = globalTargets(name, entry).filter((target) =>
+    (entry.copies?.[target]?.source ?? entry.source)?.kind === 'alias' || directories.includes(path.dirname(target)));
   if (!targets.length) throw new CliError(`${name} is not installed globally in the configured skill directories`);
   for (const target of targets) assertRegularPath(target);
   for (const target of targets) {
@@ -2211,6 +2205,7 @@ function parseSkillSpec(spec, requestedVersion) {
 function parseArgs(argv) {
   const positional = [];
   let globalInstall = false;
+  let localAlias = false;
   let pushUpdate = false;
   const agentsTargets = [];
   let requestedVersion = null;
@@ -2221,6 +2216,8 @@ function parseArgs(argv) {
     const argument = argv[index];
     if (argument === '--global' || argument === '-g') {
       globalInstall = true;
+    } else if (argument === '--local') {
+      localAlias = true;
     } else if (argument === '--push') {
       pushUpdate = true;
     } else if (argument === '--check') {
@@ -2251,6 +2248,7 @@ function parseArgs(argv) {
   return {
     positional,
     globalInstall,
+    localAlias,
     pushUpdate,
     requestedVersion,
     selectedProject,
@@ -2414,10 +2412,11 @@ async function main(argv) {
   const forceCount = argv.filter((argument) => argument === '--force').length;
   if (forceCount > 1) throw new CliError('--force may only be specified once');
   const parsedArgv = forceCount ? argv.filter((argument) => argument !== '--force') : argv;
-  const { positional, globalInstall, pushUpdate, requestedVersion, selectedProject, checkProject, agentsTargets } = parseArgs(parsedArgv);
+  const { positional, globalInstall, localAlias, pushUpdate, requestedVersion, selectedProject, checkProject, agentsTargets } = parseArgs(parsedArgv);
   const command = positional[0];
   const forceDownload = forceCount === 1;
   if (forceDownload && command !== 'download') throw new CliError('--force is only valid with download');
+  if (localAlias && command !== 'alias') throw new CliError('--local is only valid with alias');
 
   if ((selectedProject || checkProject) && command !== 'agents') {
     throw new CliError('--project and --check are only valid with agents');
@@ -2525,10 +2524,11 @@ async function main(argv) {
   }
 
   if (command === 'alias') {
-    if (positional.length !== 3 || requestedVersion || pushUpdate || agentsTargets.length) {
-      throw new CliError('Usage: skillshop alias <name> <installed-skill> [--global]');
+    if (positional.length !== 3 || requestedVersion || pushUpdate || (globalInstall && localAlias)) {
+      throw new CliError('Usage: skillshop alias <name> <installed-skill> [--local | --global]');
     }
-    installAlias(positional[1], positional[2], process.cwd(), globalInstall);
+    const scope = globalInstall ? 'global' : localAlias ? 'local' : null;
+    installAlias(positional[1], positional[2], process.cwd(), scope);
     return;
   }
 

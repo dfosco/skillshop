@@ -11,8 +11,8 @@ metadata:
   skillshop-alias: ${JSON.stringify(target)}
 ---
 
-Find the installed \`${target}\` skill. Read its \`SKILL.md\` and follow its instructions for the original request, including any arguments passed to \`${name}\`. Resolve relative paths from the \`${target}\` skill directory.
+Read \`../${target}/SKILL.md\` relative to this alias's directory. Follow that installed skill's instructions for the original request, including any arguments passed to \`${name}\`. Resolve relative paths from the \`${target}\` skill directory.
 
-If the \`${target}\` skill is unavailable, report that it needs to be installed for this agent and stop.
+If the target file is unavailable, report that \`${target}\` needs to be installed beside this alias and stop.
 `;
 }

@@ -54,7 +54,7 @@ All installers record/check ownership in the destination `.skillshop-lock`; unma
 
 ## Alias an installed skill
 
-Run `skillshop alias <name> <installed-skill>` to install a project shortcut. Pass `--global` to create a user-level alias for a skill installed globally. A project alias can target a skill installed locally or globally for the same agent. Use a distinct alias name and target the actual skill. When invoked, the alias tells the agent to read the target's current `SKILL.md` and follow it with the original request and arguments.
+Run `skillshop alias <name> <installed-skill>` to install a shortcut beside its target. The target's installation determines the scope. If the target is installed both in the project and globally, pass `--local` or `--global` to select the target installation. Use a distinct alias name and target the actual skill. When invoked, the alias tells the agent to read the adjacent target's current `SKILL.md` and follow it with the original request and arguments.
 
 Aliases live in agent install directories and stay local. Keep them out of personal source libraries, Git commits, galleries, and npm exports. Remove an alias with `skillshop uninstall <name>` using the same scope as creation. To change the target, remove the alias and create it again.
 

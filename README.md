@@ -81,11 +81,11 @@ See [installation and dependency state](docs/installation-and-dependency-state.m
 
 ```bash
 skillshop alias review-pr review
-skillshop alias review-pr review --global
+skillshop alias review-pr review --global  # select the global target if both are installed
 skillshop uninstall review-pr          # add --global for a global alias
 ```
 
-Pass the alias name first and the installed skill name second. The alias opens the target skill with the original request and arguments, so changes to the target take effect automatically. Project aliases can use a project or user-level target available to the same agent. Global aliases need a user-level target. Choose an unused name and point it directly at a skill.
+Pass the alias name first and the installed skill name second. Skillshop installs the alias beside its target and uses that target's scope. If the skill is installed in both scopes, pass `--local` or `--global` to choose which installation to alias. The alias opens the target's current instructions with the original request and arguments. Choose an unused name and point it directly at a skill.
 
 Aliases live in agent install directories. Skillshop keeps them out of source libraries, galleries, and package exports. Project aliases are ignored by Git.
 

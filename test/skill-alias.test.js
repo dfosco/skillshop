@@ -50,7 +50,7 @@ test('a project alias routes to the live skill, survives ordinary installs, and 
   assert.match(ok('alias', 'pr', 'review'), /Installed alias pr for review/);
   const contents = fs.readFileSync(alias, 'utf8');
   assert.match(contents, /name: "pr"/);
-  assert.match(contents, /Read its `SKILL.md`.*original request.*arguments/);
+  assert.match(contents, /Read `\.\.\/review\/SKILL.md`.*original request.*arguments/);
   assert.doesNotMatch(contents, /Original instructions/);
   assert.deepEqual(readInstallationManifest(directory).skills.pr.source, { kind: 'alias', target: 'review' });
   assert.match(ok('alias', 'pr', 'review'), /already installed/);
@@ -79,7 +79,7 @@ test('a project alias routes to the live skill, survives ordinary installs, and 
   assert.equal(fs.readFileSync(target, 'utf8'), original);
 });
 
-test('project aliases can route to a user skill and global aliases require a user skill', (t) => {
+test('aliases follow the target scope and require a selection when both targets exist', (t) => {
   const { project, home, state, ok, fail } = fixture(t);
   const localDirectory = path.join(project, '.claude', 'skills');
   const userDirectory = path.join(home, '.claude', 'skills');
@@ -87,7 +87,17 @@ test('project aliases can route to a user skill and global aliases require a use
   installFixture(localDirectory, 'local-review');
   const target = installFixture(userDirectory, 'review');
   fail(/not installed/, 'alias', 'shortcut', 'local-review', '--global');
-  ok('alias', 'project-review', 'review');
+  fail(/not installed/, 'alias', 'shortcut', 'review', '--local');
+  ok('alias', 'auto-review', 'review');
+  assert.ok(fs.existsSync(path.join(userDirectory, 'auto-review', 'SKILL.md')));
+  assert.equal(fs.existsSync(path.join(localDirectory, 'auto-review')), false);
+
+  installFixture(localDirectory, 'review');
+  fail(/installed locally and globally.*--local or --global/, 'alias', 'shortcut', 'review');
+  fail(/Usage: skillshop alias/, 'alias', 'shortcut', 'review', '--local', '--global');
+  assert.equal(fs.existsSync(path.join(userDirectory, 'shortcut')), false);
+  assert.equal(fs.existsSync(path.join(localDirectory, 'shortcut')), false);
+  ok('alias', 'project-review', 'review', '--local');
   ok('--global', 'alias', 'user-review', 'review');
   assert.ok(fs.existsSync(path.join(localDirectory, 'project-review', 'SKILL.md')));
   assert.ok(fs.existsSync(path.join(userDirectory, 'user-review', 'SKILL.md')));

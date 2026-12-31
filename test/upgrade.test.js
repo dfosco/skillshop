@@ -224,7 +224,7 @@ test('project-local upgrade updates its owning npm dependency and only its chang
     const changelogPath = path.join(project, '.agents', 'skills', 'changelog');
     const skillshopPath = path.join(project, '.agents', 'skills', 'skillshop');
     assert.equal(versionOf(changelogPath), '2026.8.30');
-    assert.equal(versionOf(skillshopPath), '2026.10.28.1');
+    assert.equal(versionOf(skillshopPath), versionOf(path.join(freshPackage, 'skills-content', 'skillshop')));
     assert.match(fs.readFileSync(path.join(skillshopPath, 'SKILL.md'), 'utf8'), /## Upgrade Skillshop/);
     assert.match(fs.readFileSync(path.join(unchangedPath, 'SKILL.md'), 'utf8'), /Local one-shot body must survive/);
     assert.ok(!fs.existsSync(deletedPath));
@@ -262,8 +262,15 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     invokeOk(globalPackage, registeredProject, ['changelog', '--global'], env);
     invokeOk(globalPackage, registeredProject, ['one-shot', '--global'], env);
     invokeOk(globalPackage, registeredProject, ['grilling', '--global'], env);
+    invokeOk(globalPackage, registeredProject, ['alias', 'notes', 'changelog', '--local'], env);
+    invokeOk(globalPackage, registeredProject, ['alias', 'notes', 'changelog', '--global'], env);
 
     const globalSkills = path.join(setup.home, '.agents', 'skills');
+    const aliasManifests = [
+      path.join(globalSkills, 'notes', 'SKILL.md'),
+      path.join(registeredProject, '.agents', 'skills', 'notes', 'SKILL.md')
+    ];
+    const aliasContents = aliasManifests.map((file) => fs.readFileSync(file, 'utf8'));
     const globalUnchanged = path.join(globalSkills, 'one-shot');
     writeSkillBody(globalUnchanged, 'Global local body survives because the version is unchanged.');
     const globalDeleted = path.join(globalSkills, 'grilling');
@@ -305,7 +312,8 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     assert.deepEqual(fs.readFileSync(path.join(unrelatedProject, 'package.json')), unrelatedBefore);
 
     assert.equal(versionOf(path.join(globalSkills, 'changelog')), '2026.8.30');
-    assert.equal(versionOf(path.join(globalSkills, 'skillshop')), '2026.10.28.1');
+    const freshSkillshopVersion = versionOf(path.join(freshPackage, 'skills-content', 'skillshop'));
+    assert.equal(versionOf(path.join(globalSkills, 'skillshop')), freshSkillshopVersion);
     assert.match(fs.readFileSync(path.join(globalSkills, 'skillshop', 'SKILL.md'), 'utf8'), /## Upgrade Skillshop/);
     assert.match(fs.readFileSync(path.join(globalUnchanged, 'SKILL.md'), 'utf8'), /Global local body survives/);
     assert.ok(!fs.existsSync(globalDeleted));
@@ -315,7 +323,8 @@ test('global upgrade uses the invoked npm prefix and refreshes only recorded glo
     const projectLock = readJson(projectManifest(registeredProject));
     assert.equal(projectLock.skills.grilling, undefined);
     assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'changelog')), '2026.8.30');
-    assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'skillshop')), '2026.10.28.1');
+    assert.equal(versionOf(path.join(registeredProject, '.agents', 'skills', 'skillshop')), freshSkillshopVersion);
+    assert.deepEqual(aliasManifests.map((file) => fs.readFileSync(file, 'utf8')), aliasContents);
     assert.equal(fs.readFileSync(path.join(unmanagedLocal, 'SKILL.md'), 'utf8'), 'Unmanaged project snapshot.\n');
     assert.deepEqual(fs.readFileSync(projectInstructions), instructionsBefore);
     assert.deepEqual(fs.readFileSync(sourceTemplate), templateBefore);
