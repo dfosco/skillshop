@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { projectManifest, globalManifest as globalOwnershipManifest, readProjectState, readGlobalState, seedLegacyProject } from './helpers/installation-state.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cliPath = path.join(repositoryRoot, 'src', 'cli.js');
@@ -130,8 +131,8 @@ test('sync repairs complete recorded local/global trees and is idempotent after 
     assert.deepEqual(tree(localTarget), tree(source));
     assert.deepEqual(tree(secondLocalTarget), tree(source));
     assert.deepEqual(tree(globalTarget), tree(source));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(f.project, '.skillshop-lock'), 'utf8')).skills.changelog.source.origin.commit, 'b'.repeat(40));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(f.state, 'global-skills.json'), 'utf8')).skills.changelog.copies[globalTarget].source.origin.commit, 'b'.repeat(40));
+    assert.equal(JSON.parse(fs.readFileSync(projectManifest(f.project), 'utf8')).skills.changelog.source.origin.commit, 'b'.repeat(40));
+    assert.equal(JSON.parse(fs.readFileSync(globalOwnershipManifest(f.home), 'utf8')).skills.changelog.source.origin.commit, 'b'.repeat(40));
     assert.ok(!fs.existsSync(path.join(localTarget, 'stale-extra.md')));
     assert.ok(!fs.existsSync(path.join(secondLocalTarget, 'stale-extra.md')));
     assert.ok(!fs.existsSync(path.join(globalTarget, 'stale-extra.md')));
@@ -141,16 +142,16 @@ test('sync repairs complete recorded local/global trees and is idempotent after 
     const secondLocalManifest = path.join(secondLocalTarget, 'SKILL.md');
     const secondLocalBefore = statIdentity(secondLocalManifest);
     const globalBefore = statIdentity(globalManifest);
-    const lockBefore = statIdentity(path.join(f.project, '.skillshop-lock'));
-    const globalStateBefore = statIdentity(path.join(f.state, 'global-skills.json'));
+    const lockBefore = statIdentity(projectManifest(f.project));
+    const globalStateBefore = statIdentity(globalOwnershipManifest(f.home));
     const currentResult = runAt(f, outsideProject, ['sync']);
     assert.equal(currentResult.status, 0, `${currentResult.stdout}\n${currentResult.stderr}`);
     assert.match(currentResult.stdout, /0 updated, 3 current/);
     assert.deepEqual(statIdentity(localManifest), localBefore);
     assert.deepEqual(statIdentity(secondLocalManifest), secondLocalBefore);
     assert.deepEqual(statIdentity(globalManifest), globalBefore);
-    assert.deepEqual(statIdentity(path.join(f.project, '.skillshop-lock')), lockBefore);
-    assert.deepEqual(statIdentity(path.join(f.state, 'global-skills.json')), globalStateBefore);
+    assert.deepEqual(statIdentity(projectManifest(f.project)), lockBefore);
+    assert.deepEqual(statIdentity(globalOwnershipManifest(f.home)), globalStateBefore);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
@@ -195,7 +196,7 @@ test('sync prunes missing destinations, preserves missing sources and reports un
     const prune = runOk(f, ['sync']);
     assert.match(prune, /missing project copy/);
     assert.ok(!fs.existsSync(localTarget));
-    const lock = JSON.parse(fs.readFileSync(path.join(f.project, '.skillshop-lock'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(projectManifest(f.project), 'utf8'));
     assert.equal(lock.skills.changelog, undefined);
     assert.ok(fs.existsSync(restoredSource));
   } finally {
@@ -226,10 +227,10 @@ test('sync preserves unreadable global ownership bytes while reporting successfu
     runOk(f, ['library', 'init', library]);
     runOk(f, ['install', 'changelog']);
     const installed = path.join(f.project, '.agents', 'skills', 'changelog', 'SKILL.md');
-    const globalManifest = path.join(f.state, 'global-skills.json');
+    const globalManifestPath = path.join(f.state, 'global-skills.json');
     fs.mkdirSync(f.state, { recursive: true });
-    fs.writeFileSync(globalManifest, 'malformed global ownership data must survive sync\n');
-    const before = fs.readFileSync(globalManifest);
+    fs.writeFileSync(globalManifestPath, 'malformed global ownership data must survive sync\n');
+    const before = fs.readFileSync(globalManifestPath);
     fs.appendFileSync(path.join(source, 'SKILL.md'), '\nProject sync can still complete.\n');
     const result = run(f, ['sync']);
     assert.equal(result.status, 1);
@@ -237,7 +238,7 @@ test('sync preserves unreadable global ownership bytes while reporting successfu
     assert.match(result.stderr, /sync completed with 1 failure/);
     assert.match(result.stderr, /global manifest: cannot parse/);
     assert.equal(fs.readFileSync(installed, 'utf8').includes('Project sync can still complete.'), true);
-    assert.deepEqual(fs.readFileSync(globalManifest), before);
+    assert.deepEqual(fs.readFileSync(globalManifestPath), before);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
@@ -261,7 +262,7 @@ test('recorded personal source path remains stable when skillsDirectory changes 
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.match(fs.readFileSync(output, 'utf8'), /Edited at the original source path/);
     assert.doesNotMatch(fs.readFileSync(output, 'utf8'), /Do not redirect/);
-    const lock = JSON.parse(fs.readFileSync(path.join(f.project, '.skillshop-lock'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(projectManifest(f.project), 'utf8'));
     assert.equal(lock.skills.changelog.source.skillDirectory, 'skills/changelog');
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
@@ -276,7 +277,7 @@ test('explicit sync adopts agreeing tracked project and global copies from outsi
   fs.mkdirSync(outside, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: secondProject });
   const library = path.join(f.root, 'adopted-library');
-  const globalManifestPath = path.join(f.state, 'global-skills.json');
+  const globalManifestPath = globalOwnershipManifest(f.home);
   try {
     runOk(f, ['install', 'changelog']);
     const second = runAt(f, secondProject, ['install', 'changelog']);
@@ -297,24 +298,24 @@ test('explicit sync adopts agreeing tracked project and global copies from outsi
     const source = path.join(library, 'skills', 'changelog');
     assert.deepEqual(tree(source), agreedTree);
     for (const target of [firstTarget, secondTarget, globalTarget]) assert.deepEqual(tree(target), tree(source));
-    const firstLock = JSON.parse(fs.readFileSync(path.join(f.project, '.skillshop-lock'), 'utf8'));
-    const secondLock = JSON.parse(fs.readFileSync(path.join(secondProject, '.skillshop-lock'), 'utf8'));
+    const firstLock = JSON.parse(fs.readFileSync(projectManifest(f.project), 'utf8'));
+    const secondLock = JSON.parse(fs.readFileSync(projectManifest(secondProject), 'utf8'));
     const globalLock = JSON.parse(fs.readFileSync(globalManifestPath, 'utf8'));
     for (const lock of [firstLock, secondLock]) {
       assert.equal(lock.skills.changelog.source.kind, 'personal-library');
       assert.equal(lock.skills.changelog.source.root, library);
       assert.equal(lock.skills.changelog.source.skillDirectory, 'skills/changelog');
     }
-    assert.equal(globalLock.skills.changelog.copies[globalTarget].source.kind, 'personal-library');
-    assert.equal(globalLock.skills.changelog.copies[globalTarget].source.root, library);
+    assert.equal(globalLock.skills.changelog.source.kind, 'personal-library');
+    assert.equal(globalLock.skills.changelog.source.root, library);
 
     const identities = [firstTarget, secondTarget, globalTarget].map((target) => statIdentity(path.join(target, 'SKILL.md')));
-    const lockBytes = [path.join(f.project, '.skillshop-lock'), path.join(secondProject, '.skillshop-lock'), globalManifestPath]
+    const lockBytes = [projectManifest(f.project), projectManifest(secondProject), globalManifestPath]
       .map((filePath) => fs.readFileSync(filePath));
     const repeated = runAt(f, outside, ['sync']);
     assert.equal(repeated.status, 0, `${repeated.stdout}\n${repeated.stderr}`);
     assert.deepEqual([firstTarget, secondTarget, globalTarget].map((target) => statIdentity(path.join(target, 'SKILL.md'))), identities);
-    assert.deepEqual([path.join(f.project, '.skillshop-lock'), path.join(secondProject, '.skillshop-lock'), globalManifestPath]
+    assert.deepEqual([projectManifest(f.project), projectManifest(secondProject), globalManifestPath]
       .map((filePath) => fs.readFileSync(filePath)), lockBytes);
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
@@ -338,8 +339,8 @@ test('sync does not adopt divergent, unknown-kind, or incompletely inventoried l
     assert.equal(secondOneShot.status, 0, `${secondOneShot.stdout}\n${secondOneShot.stderr}`);
     const firstTarget = path.join(f.project, '.agents', 'skills', 'one-shot');
     const secondTarget = path.join(secondProject, '.agents', 'skills', 'one-shot');
-    const firstLockPath = path.join(f.project, '.skillshop-lock');
-    const secondLockPath = path.join(secondProject, '.skillshop-lock');
+    const firstLockPath = projectManifest(f.project);
+    const secondLockPath = projectManifest(secondProject);
     fs.appendFileSync(path.join(secondTarget, 'SKILL.md'), '\nDivergent legacy edit.\n');
 
     const firstLock = JSON.parse(fs.readFileSync(firstLockPath, 'utf8'));
@@ -381,19 +382,19 @@ test('existing selected source wins over legacy copies and v1 paths are normaliz
     const sourceDir = writeSkill(path.join(library, 'skills'), 'changelog', 'Selected personal source wins.\n');
     runOk(f, ['library', 'init', library]);
 
-    const lockPath = path.join(f.project, '.skillshop-lock');
-    const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    const lockPath = projectManifest(f.project);
+    const lock = readProjectState(f.project);
     lock.lockfileVersion = 1;
     lock.skills.changelog.path = lock.skills.changelog.paths[0];
     delete lock.skills.changelog.paths;
-    fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+    seedLegacyProject(f.project, lock);
     const sync = run(f, ['sync']);
     assert.equal(sync.status, 0, `${sync.stdout}\n${sync.stderr}`);
     for (const installed of [target, secondTarget]) {
       assert.deepEqual(tree(installed), tree(sourceDir));
       assert.match(fs.readFileSync(path.join(installed, 'SKILL.md'), 'utf8'), /Selected personal source wins/);
     }
-    const upgradedLock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+    const upgradedLock = readProjectState(f.project);
     assert.equal(upgradedLock.lockfileVersion, 2);
     assert.equal(upgradedLock.skills.changelog.source.skillDirectory, 'skills/changelog');
     assert.ok(Array.isArray(upgradedLock.skills.changelog.paths));
@@ -428,9 +429,9 @@ test('legacy adoption uses the selected root while recorded personal copies keep
     assert.ok(fs.existsSync(path.join(newlySelectedLibrary, 'skills', 'changelog')));
     assert.deepEqual(tree(importedTarget), tree(path.join(newlySelectedLibrary, 'skills', 'changelog')));
     assert.notDeepEqual(tree(importedTarget), originalSource);
-    const firstLock = JSON.parse(fs.readFileSync(path.join(f.project, '.skillshop-lock'), 'utf8'));
+    const firstLock = JSON.parse(fs.readFileSync(projectManifest(f.project), 'utf8'));
     assert.equal(firstLock.skills.changelog.source.root, originalLibrary);
-    const secondLock = JSON.parse(fs.readFileSync(path.join(secondProject, '.skillshop-lock'), 'utf8'));
+    const secondLock = JSON.parse(fs.readFileSync(projectManifest(secondProject), 'utf8'));
     assert.equal(secondLock.skills.changelog.source.root, newlySelectedLibrary);
     assert.equal(secondLock.skills.changelog.source.skillDirectory, 'skills/changelog');
   } finally {
@@ -444,7 +445,7 @@ test('malformed global ownership blocks missing-source adoption without changing
   try {
     runOk(f, ['install', 'changelog']);
     const target = path.join(f.project, '.agents', 'skills', 'changelog');
-    const lockPath = path.join(f.project, '.skillshop-lock');
+    const lockPath = projectManifest(f.project);
     runOk(f, ['library', 'init', library]);
     const globalPath = path.join(f.state, 'global-skills.json');
     fs.writeFileSync(globalPath, `${JSON.stringify({ lockfileVersion: 2, registry: 'local', skills: 42 }, null, 2)}\n`);
@@ -473,7 +474,7 @@ test('malformed project ownership shape blocks missing-source adoption and prese
   try {
     runOk(f, ['install', 'changelog']);
     const target = path.join(f.project, '.agents', 'skills', 'changelog');
-    const lockPath = path.join(f.project, '.skillshop-lock');
+    const lockPath = projectManifest(f.project);
     runOk(f, ['library', 'init', library]);
     const malformedLockPath = path.join(malformedProject, '.skillshop-lock');
     fs.writeFileSync(malformedLockPath, `${JSON.stringify({ lockfileVersion: 2, registry: 'local', skills: 42 }, null, 2)}\n`);
@@ -499,7 +500,7 @@ test('legacy sync without a selected library leaves tracked bundle copies and ow
   try {
     runOk(f, ['install', 'changelog']);
     const target = path.join(f.project, '.agents', 'skills', 'changelog');
-    const lockPath = path.join(f.project, '.skillshop-lock');
+    const lockPath = projectManifest(f.project);
     const targetBefore = tree(target);
     const lockBefore = fs.readFileSync(lockPath);
 
@@ -520,7 +521,7 @@ test('legacy sync rejects dangling target links and prunes missing destinations 
     runOk(f, ['install', 'changelog']);
     runOk(f, ['library', 'init', library]);
     const target = path.join(f.project, '.agents', 'skills', 'changelog');
-    const lockPath = path.join(f.project, '.skillshop-lock');
+    const lockPath = projectManifest(f.project);
     const outside = path.join(f.root, 'outside-missing-skill');
     fs.rmSync(target, { recursive: true, force: true });
     fs.symlinkSync(outside, target, 'dir');
@@ -556,12 +557,12 @@ test('late adoption copy failure is reported and does not stamp shared local own
     runOk(f, ['install', 'one-shot']);
     const firstTarget = path.join(fs.realpathSync(f.project), '.agents', 'skills', 'one-shot');
     const lateTarget = path.join(fs.realpathSync(f.project), '.github', 'skills', 'one-shot');
-    const initialLockPath = path.join(f.project, '.skillshop-lock');
-    const initialLock = JSON.parse(fs.readFileSync(initialLockPath, 'utf8'));
+    const initialLockPath = projectManifest(f.project);
+    const initialLock = readProjectState(f.project);
     assert.equal(initialLock.skills['one-shot'].paths.length, 2);
     const originalPaths = [...initialLock.skills['one-shot'].paths];
     runOk(f, ['library', 'init', library]);
-    const syncLockPath = path.join(f.project, '.skillshop-lock');
+    const syncLockPath = projectManifest(f.project);
 
     fs.writeFileSync(preload, [
       "const fs = require('node:fs');",
@@ -584,7 +585,7 @@ test('late adoption copy failure is reported and does not stamp shared local own
     assert.equal(fs.existsSync(path.join(library, 'skills', 'one-shot')), true, 'successful source import must be retained');
     assert.equal(fs.readFileSync(path.join(firstTarget, 'SKILL.md'), 'utf8').includes('Injected late target edit.'), false);
     assert.equal(fs.readFileSync(path.join(lateTarget, 'SKILL.md'), 'utf8').includes('Injected late target edit.'), true);
-    const after = JSON.parse(fs.readFileSync(syncLockPath, 'utf8'));
+    const after = readProjectState(f.project);
     assert.deepEqual(after.skills['one-shot'].paths, originalPaths);
     assert.notEqual(after.skills['one-shot'].source?.kind, 'personal-library', 'a partial multi-target adoption must not claim shared provenance');
   } finally {

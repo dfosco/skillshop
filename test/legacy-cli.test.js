@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { composeAgentsInstructions } from '../src/agents-instructions.js';
+import { readProjectState, projectManifest, readGlobalState, globalManifest, seedLegacyProject } from './helpers/installation-state.js';
 import { legacyAgentsContent } from '../src/legacy-agents-content.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,7 +35,7 @@ function run(root, args, extraEnv = {}) {
 }
 
 function readLock(root) {
-  return JSON.parse(fs.readFileSync(path.join(root, '.skillshop-lock'), 'utf8'));
+  return readProjectState(root);
 }
 
 function readRegistry(directory) {
@@ -803,9 +804,10 @@ test('skillshop reads legacy lockfiles and writes the new default', () => {
   const root = createRepository();
   try {
     run(root, ['changelog']);
-    fs.renameSync(path.join(root, '.skillshop-lock'), path.join(root, '.skillz-lock'));
+    seedLegacyProject(root, readLock(root), '.skillz-lock');
     run(root, ['list']);
-    assert.ok(fs.existsSync(path.join(root, '.skillshop-lock')));
+    assert.ok(fs.existsSync(projectManifest(root)));
+    assert.ok(!fs.existsSync(path.join(root, '.skillshop-lock')));
     assert.deepEqual(Object.keys(readLock(root).skills), ['changelog', 'skillshop']);
     assert.equal(packageJson.bin.skillshop, './src/cli.js');
     assert.equal(packageJson.bin.sk, packageJson.bin.skillshop);
@@ -814,23 +816,16 @@ test('skillshop reads legacy lockfiles and writes the new default', () => {
   }
 });
 
-test('deduplicates symlinked destinations without deleting the managed copy', () => {
+test('rejects symlinked installation directories even when they point inside the repository', () => {
   const root = createRepository();
   try {
     fs.mkdirSync(path.join(root, '.claude'));
     fs.symlinkSync('.claude', path.join(root, '.agents'));
-    assert.equal(runInteractive(root, ['init'], '2,3\n').status, 0);
-    run(root, ['changelog']);
-
-    assert.deepEqual(readLock(root).skills.changelog.paths, ['.claude/skills/changelog']);
-    assert.equal(runInteractive(root, ['config', 'agents'], '3\n').status, 0);
-    run(root, ['update']);
-
-    assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'changelog', 'SKILL.md')));
-    assert.deepEqual(readLock(root).skills.changelog.paths, ['.agents/skills/changelog']);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+    const result = runInteractive(root, ['changelog'], '');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /symlink/);
+    assert.ok(!fs.existsSync(path.join(root, '.claude', 'skills')));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('rejects local agent directories that resolve outside the repository', () => {
@@ -843,7 +838,7 @@ test('rejects local agent directories that resolve outside the repository', () =
     const install = runInteractive(root, ['changelog'], '');
 
     assert.equal(install.status, 1);
-    assert.match(install.stderr, /agent skill directory resolves outside the project/);
+    assert.match(install.stderr, /resolves outside the project|symlink/);
     assert.ok(!fs.existsSync(path.join(external, 'skills')));
     assert.ok(!fs.existsSync(path.join(root, '.skillshop-lock')));
   } finally {
@@ -892,7 +887,7 @@ test('installs into .agents first and records only managed skills', () => {
       [fs.realpathSync(root)]
     );
 
-    assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillshop-lock'], { cwd: root }).status, 0);
+    assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/.skillshop-lock'], { cwd: root }).status, 0);
     assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/one-shot/SKILL.md'], { cwd: root }).status, 0);
     const manualIgnored = spawnSync('git', ['check-ignore', '-q', '.agents/skills/manual/SKILL.md'], { cwd: root });
     assert.equal(manualIgnored.status, 1);
@@ -956,7 +951,7 @@ test('normalizes version 1 lock entries when rewriting the lockfile', () => {
         path: entry.paths[0]
       }]))
     };
-    fs.writeFileSync(path.join(root, '.skillshop-lock'), `${JSON.stringify(legacy, null, 2)}\n`);
+    seedLegacyProject(root, legacy);
 
     run(root, ['update', 'changelog']);
 
@@ -1182,7 +1177,7 @@ test('migrates existing lockfile repositories, excludes dependencies, and untrac
     run(secondRoot, ['one-shot'], { SKILLZ_HOME: oldRegistry });
 
     for (const root of [firstRoot, secondRoot]) {
-      execFileSync('git', ['add', '-f', '.skillshop-lock', '.agents/skills'], { cwd: root });
+      execFileSync('git', ['add', '-f', '.agents/skills'], { cwd: root });
       fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '');
     }
 
@@ -1194,8 +1189,9 @@ test('migrates existing lockfile repositories, excludes dependencies, and untrac
     );
     for (const root of [firstRoot, secondRoot]) {
       assert.equal(execFileSync('git', ['ls-files', '.skillshop-lock', '.agents/skills'], { cwd: root, encoding: 'utf8' }), '');
-      assert.equal(spawnSync('git', ['check-ignore', '-q', '.skillshop-lock'], { cwd: root }).status, 0);
-      assert.ok(fs.existsSync(path.join(root, '.skillshop-lock')));
+      assert.equal(spawnSync('git', ['check-ignore', '-q', '.agents/skills/.skillshop-lock'], { cwd: root }).status, 0);
+      assert.ok(fs.existsSync(projectManifest(root)));
+    assert.ok(!fs.existsSync(path.join(root, '.skillshop-lock')));
       assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'skillshop', 'SKILL.md')));
     }
   } finally {
@@ -1248,7 +1244,7 @@ test('every command repairs its own metadata without replacing custom content or
         const lock = readLock(root);
         lock.skills.changelog.version = 'my-installed-version';
         lock.skills.changelog.author = 'Original Author';
-        fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify(lock));
+        seedLegacyProject(root, lock);
         fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '# personal exclusion\n/personal\n');
         const registryDirectory = path.join(root, '.git', 'skillshop-test-home');
         fs.writeFileSync(path.join(registryDirectory, 'repositories.json'), JSON.stringify({ registryVersion: 1, repositories: [path.join(root, 'gone')] }));
@@ -1286,10 +1282,10 @@ test('cleanup prunes missing copies, normalizes legacy locks, and does not resur
     const lock = readLock(root);
     fs.rmSync(path.join(root, '.github', 'skills', 'changelog'), { recursive: true });
     for (const target of lock.skills.skillshop.paths) fs.rmSync(path.join(root, target), { recursive: true });
-    fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify({
+    seedLegacyProject(root, {
       ...lock, lockfileVersion: 1,
       skills: { ...lock.skills, missing: { path: '.agents/skills/missing', author: 'A', version: 'old' } }
-    }));
+    });
 
     run(root, ['--help']);
 
@@ -1313,14 +1309,14 @@ test('cleanup restores absent frontmatter and is idempotent', () => {
     const lock = readLock(root);
     delete lock.skills.changelog.author;
     delete lock.skills.changelog.version;
-    fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify(lock));
+    seedLegacyProject(root, lock);
 
     run(root, ['list']);
 
     assert.ok(fs.readFileSync(manifestPath, 'utf8').endsWith(body));
     assert.equal(readLock(root).skills.changelog.author, 'Daniel Fosco');
     assert.equal(readLock(root).skills.changelog.version, '2026.8.30');
-    const files = [manifestPath, path.join(root, '.skillshop-lock'), path.join(root, '.git', 'info', 'exclude'), path.join(root, '.git', 'skillshop-test-home', 'repositories.json')];
+    const files = [manifestPath, projectManifest(root), path.join(root, '.git', 'info', 'exclude'), path.join(root, '.git', 'skillshop-test-home', 'repositories.json')];
     for (const file of files) fs.utimesSync(file, new Date('2000-01-01'), new Date('2000-01-01'));
     const before = files.map((file) => fs.statSync(file).mtimeMs);
     run(root, ['list']);
@@ -1370,7 +1366,7 @@ test('global cleanup repairs only explicitly recorded installs and works outside
     assert.equal(fs.readFileSync(externalPath, 'utf8'), 'external body');
     assert.equal(fs.readFileSync(externalLockPath, 'utf8'), '{"version":3,"skills":{}}\n');
     assert.ok(!fs.existsSync(path.join(fakeHome, '.skillshop-lock')));
-    const recordPath = path.join(env.SKILLZ_HOME, 'global-skills.json');
+    const recordPath = globalManifest(fakeHome);
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(recordPath)).skills), ['one-shot']);
     fs.rmSync(path.dirname(manifestPath), { recursive: true });
     run(fakeHome, ['list'], env);
@@ -1386,7 +1382,7 @@ test('cleanup refuses invalid lock paths without changing installed content', ()
     run(root, ['changelog']);
     const lock = readLock(root);
     lock.skills.changelog.paths = ['../skills/changelog'];
-    fs.writeFileSync(path.join(root, '.skillshop-lock'), JSON.stringify(lock));
+    seedLegacyProject(root, lock);
     const manifestPath = path.join(root, '.agents', 'skills', 'skillshop', 'SKILL.md');
     fs.writeFileSync(manifestPath, 'leave this alone');
 
@@ -1407,16 +1403,16 @@ test('global reinstall preserves the recorded metadata of copies in previous age
     assert.equal(runInteractive(fakeHome, ['init'], '2\n', env).status, 0);
     run(fakeHome, ['one-shot', '--global'], env);
     const oldPath = path.join(fakeHome, '.claude', 'skills', 'one-shot');
-    const recordPath = path.join(env.SKILLZ_HOME, 'global-skills.json');
-    const record = JSON.parse(fs.readFileSync(recordPath));
-    record.skills['one-shot'].copies[oldPath] = { author: 'Original Author', version: 'old-copy-version' };
-    fs.writeFileSync(recordPath, JSON.stringify(record));
+    const recordPath = globalManifest(fakeHome);
+    const record = JSON.parse(fs.readFileSync(path.join(path.dirname(oldPath), '.skillshop-lock')));
+    Object.assign(record.skills['one-shot'], { author: 'Original Author', version: 'old-copy-version' });
+    fs.writeFileSync(path.join(path.dirname(oldPath), '.skillshop-lock'), JSON.stringify(record));
     fs.writeFileSync(path.join(oldPath, 'SKILL.md'), 'Old custom body\n');
 
     assert.equal(runInteractive(fakeHome, ['config', 'agents'], '3\n', env).status, 0);
     run(fakeHome, ['one-shot', '--global'], env);
 
-    const installed = JSON.parse(fs.readFileSync(recordPath)).skills['one-shot'];
+    const installed = readGlobalState(fakeHome).skills['one-shot'];
     assert.equal(installed.copies[oldPath].version, 'old-copy-version');
     assert.equal(installed.copies[path.join(fakeHome, '.agents', 'skills', 'one-shot')].version, '2026.8.21');
     assert.match(fs.readFileSync(path.join(oldPath, 'SKILL.md'), 'utf8'), /version: "old-copy-version"/);

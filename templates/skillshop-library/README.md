@@ -37,6 +37,8 @@ skillshop sync                         # update recorded local and global copies
 
 The `skillsDirectory` field can name another safe relative directory inside this library. Set it to `.` to use skill folders directly in the library root.
 
+Installation ownership is recorded in `.skillshop-lock` inside each destination skills directory. Project dependency declarations (`skillshop.json`) and their reproducibility lock (`skillshop-lock.json`) are a separate opt-in workflow.
+
 ## Agent instructions
 
 Add `agents-content/AGENTS.md` (or `agents/AGENTS.md`) and sibling `*.block.md`
